@@ -58,7 +58,7 @@ struct ProfileView: View {
 
     /// When the library last reached the account, or why it isn't getting there.
     private var status: String {
-        if account.profile == nil { return "Sign in to keep your books on every device." }
+        if account.profile == nil { return sync.problem ?? "Sign in to keep your books on every device." }
         if account.profile?.isSample == true { return "The sample account doesn't sync." }
         if let problem = sync.problem { return "Not syncing: \(problem)" }
         if sync.running { return sync.moved > 0 ? "Syncing: \(sync.moved) \(sync.moved == 1 ? "file" : "files") moved" : "Syncing…" }

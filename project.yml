@@ -12,7 +12,7 @@ packages:
   # Imported directly (the sync client), not only through AzaUI.
   AzaKit:
     url: https://github.com/plarza/protocol
-    from: 0.5.1
+    from: 0.5.2
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8

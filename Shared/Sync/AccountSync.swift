@@ -15,6 +15,8 @@ final class AccountSync {
     /// When everything last reached the account, and what went wrong if the last try didn't.
     private(set) var lastSynced: Date? = UserDefaults.standard.object(forKey: "lastSynced") as? Date
     private(set) var problem: String?
+    /// The aza app signed this device out; it says so until it's signed in again.
+    @ObservationIgnored private var revoked = false
     private(set) var running = false
     /// Files sent and fetched so far in the run going on.
     private(set) var moved = 0
@@ -117,9 +119,11 @@ final class AccountSync {
 
     private func once() async {
         guard let client = Account.shared.client, let identity = await client.identity() else {
-            problem = nil
+            // Signed out here: nothing to say. Signed out from the aza app: say so until signed in again.
+            if !revoked { problem = nil }
             return
         }
+        revoked = false
         do {
             let node = try await ReadNode.open(client, identity: identity)
             let outcome = try await sync.run(records: AzaRecords(client: client), files: node, identity: identity) { [weak self] outcome in
@@ -132,8 +136,17 @@ final class AccountSync {
             problem = nil
             Log.note("sync: done, \(outcome.uploaded) sent, \(outcome.downloaded) fetched\(outcome.took ? ", took in what another device wrote" : "")")
         } catch {
-            problem = error.localizedDescription
             Log.note("sync: failed (\(error.localizedDescription))")
+            // The aza node refuses every request from a client whose sign-in was revoked in the aza app. This
+            // device's sign-in is over, so it's let go, and signing in again approves a new one.
+            if String(reflecting: error).contains("status: 403") {
+                revoked = true
+                problem = "This device was signed out in the aza app. Sign in again to keep syncing."
+                ReadNode.forget()
+                Account.shared.signOut()
+                return
+            }
+            problem = error.localizedDescription
         }
     }
 

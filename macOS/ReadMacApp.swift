@@ -88,9 +88,9 @@ struct MacRootView: View {
     }
 
     private var syncLine: String {
-        if account.profile == nil { return "Keep your books everywhere" }
         let sync = AccountSync.shared
-        if sync.problem != nil { return "Not syncing" }
+        if account.profile == nil { return sync.problem == nil ? "Keep your books everywhere" : "Signed out: sign in again" }
+        if sync.problem != nil { return "Not syncing: see Settings" }
         if sync.running { return "Syncing…" }
         guard let last = sync.lastSynced else { return "Not synced yet" }
         return "Synced \(last.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))"
