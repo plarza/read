@@ -127,6 +127,9 @@ struct LibraryView: View {
             BookDetails(id: book.id).environment(model)
         }
         .shelfNaming($naming)
+        #if DEBUG || BENCH
+        .onAppear { Bench.libraryAppeared() }
+        #endif
         #if DEBUG
         .task {
             // Screenshots: `READ_DETAILS=<title>` opens a book's details.
@@ -381,19 +384,34 @@ struct CoverBadge<Content: View>: View {
 struct CoverView: View {
     let book: Book
     @Environment(AppModel.self) private var model
+    @Environment(\.displayScale) private var scale
+    /// How tall it's shown, in points.
+    @State private var shown: CGFloat = 0
+    /// The cover decoded for that size, once it is.
+    @State private var image: CGImage?
 
     var body: some View {
         let _ = model.library.arrivals
+        let file = model.library.cover(book)
+        let height = Covers.height(for: shown, scale: scale)
+        // Already decoded (scrolled back to, or shown elsewhere): drawn at once, with no stand-in first.
+        let ready = image ?? file.flatMap { Covers.shared.cached($0, height: height) }
         Color.clear
             .aspectRatio(2 / 3, contentMode: .fit)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
             .overlay {
-                if let url = model.library.cover(book) {
-                    AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.2))) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() } else { board }
-                    }
+                if let ready {
+                    Image(decorative: ready, scale: 1).resizable().scaledToFill()
                 } else {
                     board
                 }
+            }
+            .task(id: shown > 0 ? "\(file?.lastPathComponent ?? "") \(height)" : "") {
+                guard shown > 0, let file else { image = nil; return }
+                if let cached = Covers.shared.cached(file, height: height) { image = cached; return }
+                let decoded = await Covers.shared.image(file, height: height)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.2)) { image = decoded }
             }
             .clipShape(.rect(cornerRadius: Design.cover))
             // A book's edge: a hairline and a soft shadow, like a cover on a shelf.
@@ -513,7 +531,7 @@ struct LibrarySearch: View {
                         .accessibilityIdentifier("search.inside")
                     }
                 } header: {
-                    row(group.book, detail: group.hits.count == 1 ? "1 match" : "\(group.hits.count)\(group.hits.count >= Self.perBook ? "+" : "") matches")
+                    row(group.book, detail: group.hits.count == 1 ? "1 match" : "\(group.hits.count)\(group.hits.count >= Library.perBook ? "+" : "") matches")
                         .textCase(nil)
                 }
             }
@@ -528,16 +546,11 @@ struct LibrarySearch: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .task(id: "\(needle) \(model.library.indexing)") {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let found = await model.library.index.search(needle, limit: 600, perBook: Self.perBook)
-            guard !Task.isCancelled else { return }
+            guard let found = await model.library.find(needle) else { return }
             if found != hits { hits = found }
             searched = needle
         }
     }
-
-    static let perBook = 12
 
     private var groups: [(book: Book, hits: [SearchHit])] {
         var out: [(book: Book, hits: [SearchHit])] = []

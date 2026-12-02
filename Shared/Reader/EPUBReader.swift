@@ -78,6 +78,7 @@ final class EPUBReader {
     @ObservationIgnored private var words = ""
     @ObservationIgnored private var fraction = 0.0
     @ObservationIgnored private var span = 1.0
+    @ObservationIgnored private var atEnd = false
     @ObservationIgnored private var lenient = false
     /// The page has said where it is since the book opened.
     @ObservationIgnored private var reported = false
@@ -86,6 +87,11 @@ final class EPUBReader {
     @ObservationIgnored private var movedOn = 0
     @ObservationIgnored private var lastTarget = Target.start
     @ObservationIgnored private let starts: [Double]
+    /// The contents, each line with where it starts: worked out once, as the slider asks for it every frame.
+    @ObservationIgnored private(set) lazy var lines: [OpenBook.Line] = publication.contents.map { entry in
+        let chapter = publication.chapter(path: entry.path) ?? 0
+        return OpenBook.Line(id: entry.id, title: entry.title, level: entry.level, progress: starts.indices.contains(chapter) ? starts[chapter] : 0)
+    }
     /// `READ_TRACE=1` logs every place the page reports.
     static let traces = ProcessInfo.processInfo.environment["READ_TRACE"] == "1" || UserDefaults.standard.bool(forKey: "readTrace")
     private static let script: String = {
@@ -102,11 +108,15 @@ final class EPUBReader {
         starts = epub.publication.starts
         // Every book is read in the one page, whose web process is already running: starting one took seconds.
         let shared = ReaderPage.shared
+        ReaderPage.used = true
         page = shared.page
         controller = shared.controller
         BookScheme.books.open(epub, as: book.id)
         shared.bridge.receive = { [weak self] name, body in self?.receive(name, body) }
         progress = book.progress
+        #if DEBUG || BENCH
+        Bench.reader = self
+        #endif
         open(book.place.value)
     }
 
@@ -130,11 +140,80 @@ final class EPUBReader {
     private var firstChapter: Int { publication.chapters.firstIndex { $0.linear } ?? 0 }
 
     func go(progress: Double) {
+        wanted = position(progress)
+        next()
+    }
+
+    /// The chapter a point in the book is in, and how far through that chapter.
+    private func position(_ progress: Double) -> (chapter: Int, fraction: Double) {
         let p = min(max(progress, 0), 1)
         let chapter = starts.lastIndex { $0 <= p + 0.000001 } ?? 0
         let share = publication.share(chapter)
-        load(chapter, .fraction(share > 0 ? min(0.9999, (p - starts[chapter]) / share) : 0))
+        return (chapter, share > 0 ? min(0.9999, (p - starts[chapter]) / share) : 0)
     }
+
+    // MARK: The slider
+
+    /// The slider is being dragged: the page follows it, and the place is saved once it's let go.
+    @ObservationIgnored private(set) var scrubbing = false
+    /// Where the slider last asked to be, not yet gone to.
+    @ObservationIgnored private var wanted: (chapter: Int, fraction: Double)?
+    /// A move the page hasn't finished: until it has, newer ones wait, and only the newest is made.
+    @ObservationIgnored private var moving: Date?
+    /// Keeps the place once the slider has been still a moment, in case letting it go is never told (a drag a
+    /// call interrupts).
+    @ObservationIgnored private var still: Task<Void, Never>?
+
+    /// No move is waiting or under way: the page shows where it was last asked to be.
+    var settled: Bool { wanted == nil && moving == nil && shown }
+
+    func scrub(to progress: Double) {
+        if !scrubbing {
+            markReturn()
+            scrubbing = true
+        }
+        go(progress: progress)
+        still?.cancel()
+        still = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, scrubbing, settled else { return }
+            keep()
+        }
+    }
+
+    func endScrub(at progress: Double) {
+        if Self.traces { Log.note("reader: slider let go at \(progress)") }
+        still?.cancel()
+        scrubbing = false
+        landed = nil
+        movedOn = 0
+        go(progress: progress)
+        // Already there: nothing will report, so the place is saved now.
+        if wanted == nil, moving == nil { keep() }
+    }
+
+    /// Makes the newest move asked for, once the last is done. A move to the page showing isn't made at all.
+    private func next() {
+        guard let want = wanted else { return }
+        // A move that never finished (a chapter that didn't load) doesn't hold up the next for long.
+        if let moving, Date().timeIntervalSince(moving) < 1 { return }
+        wanted = nil
+        if Self.traces { Log.note("reader: move to chapter \(want.chapter) at \(want.fraction), on \(chapter) page \(pageNumber) of \(pageCount)") }
+        if want.chapter == chapter, shown {
+            let target = min(pageCount - 1, Int(want.fraction * Double(pageCount) + 0.0001))
+            if target == pageNumber { return next() }
+            moving = .now
+            Task {
+                _ = try? await page.callJavaScript("reader.go(target)", arguments: ["target": Target.fraction(want.fraction).json])
+                moving = nil
+                next()
+            }
+        } else {
+            moving = .now
+            load(want.chapter, .fraction(want.fraction))
+        }
+    }
+
 
     func go(to entry: Publication.Entry) {
         guard let chapter = publication.chapter(path: entry.path) else { return }
@@ -369,9 +448,19 @@ final class EPUBReader {
 
     private func receive(_ name: String, _ body: [String: Any]) {
         if Self.traces, name != "place", name != "error" { Log.note("reader: \(name) \(body.filter { $0.key != "name" })") }
+        #if DEBUG || BENCH
+        defer {
+            Bench.event(name)
+            if name == "ready" || (name == "place" && shown) { Bench.event("shown") }
+        }
+        #endif
         switch name {
         case "ready":
             shown = true
+            if moving != nil {
+                moving = nil
+                next()
+            }
             Log.note("reader: chapter \(chapter) shown, \(body["pages"] as? Int ?? 0) pages")
         case "malformed":
             // Once: a chapter that isn't XML is loaded again as HTML.
@@ -379,16 +468,18 @@ final class EPUBReader {
             lenient = true
             load(chapter, lastTarget)
         case "place":
-            pageNumber = body["page"] as? Int ?? 0
-            pageCount = body["pages"] as? Int ?? 1
+            // Only what changed, so the views showing it redraw only for that.
+            set(\.pageNumber, body["page"] as? Int ?? 0)
+            set(\.pageCount, body["pages"] as? Int ?? 1)
             fraction = body["fraction"] as? Double ?? 0
             span = body["span"] as? Double ?? 1
             anchor = body["anchor"] as? String ?? ""
             words = body["text"] as? String ?? ""
-            bookmarksHere = body["bookmarks"] as? [String] ?? []
-            let atEnd = body["end"] as? Bool == true && chapter == (publication.chapters.lastIndex { $0.linear } ?? publication.chapters.count - 1)
-            progress = atEnd ? 1 : progress(chapter: chapter, fraction: fraction)
-            if cameFrom != nil {
+            set(\.bookmarksHere, body["bookmarks"] as? [String] ?? [])
+            atEnd = body["end"] as? Bool == true && chapter == (publication.chapters.lastIndex { $0.linear } ?? publication.chapters.count - 1)
+            set(\.progress, atEnd ? 1 : progress(chapter: chapter, fraction: fraction))
+            // The pages the slider passes aren't read: the way back stays until the reader reads on from where it stops.
+            if cameFrom != nil, !scrubbing {
                 let here = (chapter: chapter, page: pageNumber)
                 if let landed, landed != here {
                     movedOn += 1
@@ -397,17 +488,12 @@ final class EPUBReader {
                 }
                 landed = here
             }
-            let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
             if Self.traces { Log.note("reader: page \(pageNumber + 1) of \(pageCount), \(anchor)") }
             // Opening a book never read isn't reading it: its place is kept once you move from where it opened.
             let first = !reported
             reported = true
             if first, library.book(id)?.place.value == nil { return }
-            library.update(id) { book in
-                book.place.set(place)
-                // Reaching the last page finishes a book. Going back doesn't unfinish it.
-                if atEnd { book.finished.set(true) }
-            }
+            if !scrubbing { keep() }
         case "selection":
             if let s = body["selection"] as? [String: Any], let text = s["text"] as? String, let anchor = s["anchor"] as? String {
                 selection = Selection(text: text, anchor: anchor, fraction: s["fraction"] as? Double ?? fraction, rect: Self.rect(s["rect"]))
@@ -448,6 +534,23 @@ final class EPUBReader {
         load(chapter, url.fragment(percentEncoded: false).map { .fragment($0) } ?? .start)
     }
 
+    /// Saves where the reader is as the book's place.
+    private func keep() {
+        guard !anchor.isEmpty else { return }
+        let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
+        let atEnd = atEnd
+        library.update(id) { book in
+            book.place.set(place)
+            // Reaching the last page finishes a book. Going back doesn't unfinish it.
+            if atEnd { book.finished.set(true) }
+        }
+    }
+
+    /// Sets an observed value only when it's different: setting it at all redraws every view that reads it.
+    private func set<Value: Equatable>(_ key: ReferenceWritableKeyPath<EPUBReader, Value>, _ value: Value) {
+        if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+
     private static func rect(_ value: Any?) -> CGRect {
         guard let r = value as? [String: Any] else { return .zero }
         return CGRect(x: r["x"] as? Double ?? 0, y: r["y"] as? Double ?? 0, width: r["w"] as? Double ?? 0, height: r["h"] as? Double ?? 0)
@@ -476,8 +579,15 @@ final class ReaderPage {
         controller.add(bridge, name: "read")
     }
 
-    /// Starts the web process, on an empty page in the books' origin.
+    /// A book has been shown in the page: it's warm, and an empty page must never replace the book.
+    static var used = false
+
+    /// Starts the web process, on an empty page in the books' origin, once, if no book has been opened yet.
+    /// (Loading it again on coming back to the app put an empty page in place of the open book, and the reader's
+    /// script, still in place, took that empty page for the book's place.)
     static func warm() {
+        guard !used else { return }
+        used = true
         let events = shared.page.load(BookScheme.blank)
         Task {
             do {

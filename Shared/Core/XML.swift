@@ -140,8 +140,16 @@ nonisolated enum HTMLText {
         var out = String.UnicodeScalarView()
         out.reserveCapacity(html.unicodeScalars.count / 2)
         var space = true
+        // Most of a book is ASCII: its white space is told without looking up Unicode's tables.
+        func blank(_ scalar: Unicode.Scalar) -> Bool {
+            switch scalar.value {
+            case 0x20, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0xA0: true
+            case ..<0x80: false
+            default: scalar.properties.isWhitespace
+            }
+        }
         func put(_ scalar: Unicode.Scalar) {
-            if scalar.properties.isWhitespace || scalar == "\u{A0}" {
+            if blank(scalar) {
                 if !space { out.append(" "); space = true }
             } else if scalar != "\u{AD}" {
                 out.append(scalar)
@@ -151,11 +159,14 @@ nonisolated enum HTMLText {
         let scalars = Array(html.unicodeScalars)
         var i = 0
         let n = scalars.count
-        func starts(_ word: String, at index: Int) -> Bool {
-            var j = index
-            for c in word.unicodeScalars {
-                guard j < n, scalars[j].properties.lowercaseMapping == String(c) else { return false }
-                j += 1
+        // Whether a tag's name (always ASCII, in lower case) starts here, in any case.
+        func starts(_ word: StaticString, at index: Int) -> Bool {
+            guard index + word.utf8CodeUnitCount <= n else { return false }
+            let bytes = UnsafeBufferPointer(start: word.utf8Start, count: word.utf8CodeUnitCount)
+            for (k, byte) in bytes.enumerated() {
+                var v = scalars[index + k].value
+                if v >= 65, v <= 90 { v += 32 }
+                if v != UInt32(byte) { return false }
             }
             return true
         }
@@ -169,9 +180,9 @@ nonisolated enum HTMLText {
                     continue
                 }
                 var skipped = false
-                for tag in ["script", "style", "head"] where starts(tag, at: i + 1) {
-                    let after = i + 1 + tag.unicodeScalars.count
-                    guard after < n, scalars[after] == ">" || scalars[after] == "/" || scalars[after].properties.isWhitespace else { continue }
+                for tag: StaticString in ["script", "style", "head"] where starts(tag, at: i + 1) {
+                    let after = i + 1 + tag.utf8CodeUnitCount
+                    guard after < n, scalars[after] == ">" || scalars[after] == "/" || blank(scalars[after]) else { continue }
                     // To the matching end tag, or to the end of a self-closed one.
                     var j = after
                     while j < n, scalars[j] != ">" { j += 1 }
@@ -186,7 +197,7 @@ nonisolated enum HTMLText {
                 var j = i + 1
                 if j < n, scalars[j] == "/" { j += 1 }
                 var tag = ""
-                while j < n, scalars[j].properties.isAlphabetic || ("0"..."9").contains(scalars[j]) {
+                while j < n, scalars[j].value < 0x80 ? (48...57 ~= scalars[j].value || 65...90 ~= scalars[j].value || 97...122 ~= scalars[j].value) : scalars[j].properties.isAlphabetic {
                     tag.unicodeScalars.append(scalars[j])
                     j += 1
                 }

@@ -7,11 +7,17 @@ struct ReadApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        #if DEBUG || BENCH
+        Bench.mark("app started")
+        #endif
         // Tests and screenshots: pushes, sheets and transitions land at once.
         if AppModel.isTesting { UIView.setAnimationsEnabled(false) }
     }
 
     var body: some Scene {
+        #if DEBUG || BENCH
+        let _ = Bench.mark("scene")
+        #endif
         WindowGroup {
             RootView()
                 .environment(model)
@@ -19,12 +25,17 @@ struct ReadApp: App {
                 .onOpenURL { model.handle($0) }
                 .onChange(of: phase, initial: true) {
                     // Coming forward fetches what other devices did; leaving sends what this one did.
+                    if phase != .active { model.library.flush() }
                     if phase != .inactive {
                         AccountSync.shared.start()
                         AccountSync.shared.run()
                     }
                     if phase == .active {
-                        ReaderPage.warm()
+                        // After the library's first frame, not competing with it.
+                        Task(priority: .utility) {
+                            try? await Task.sleep(for: .milliseconds(500))
+                            ReaderPage.warm()
+                        }
                         Task { await model.library.reindex() }
                     }
                 }

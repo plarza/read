@@ -58,7 +58,9 @@ run() {
     -derivedDataPath build "$@"
 }
 STAMP=build/.built-for-testing
-if [ ! -f "$STAMP" ] || [ -n "$(find project.yml Shared iOS tests -newer "$STAMP" -not -path 'tests/fixtures/*' -print -quit)" ]; then
+# Built again if anything changed, or if another build into build/ left the app without its test bundles.
+if [ ! -f "$STAMP" ] || [ ! -d build/Build/Products/Debug-iphonesimulator/Read.app/PlugIns/ReadSyncTests.xctest ] \
+  || [ -n "$(find project.yml Shared iOS tests -newer "$STAMP" -not -path 'tests/fixtures/*' -print -quit)" ]; then
   xcodegen generate --use-cache >/dev/null
   budget 600 "build" build/build.log run build-for-testing -quiet \
     || { grep -E 'error:' build/build.log || tail -20 build/build.log; exit 1; }

@@ -35,19 +35,29 @@ nonisolated struct SearchQuery: Sendable {
         "(?<![\\p{L}\\p{N}])" + words.joined(separator: "[^\\p{L}\\p{N}]+") + "[\\p{L}\\p{N}]*"
     }
 
-    /// Every match in a text, with the words around it.
-    func hits(in text: String, book: String, part: Int, limit: Int) -> [SearchHit] {
-        guard !isEmpty, let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
-        var source = text as NSString
-        var matches = regex.matches(in: text, range: NSRange(location: 0, length: source.length))
+    /// The pattern, compiled once for a whole search.
+    var regex: NSRegularExpression? { isEmpty ? nil : try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) }
+
+    /// The first `limit` matches in a text, with the words around each. The rest of the text isn't looked at.
+    func hits(in text: NSString, book: String, part: Int, limit: Int, regex: NSRegularExpression? = nil) -> [SearchHit] {
+        guard let regex = regex ?? self.regex, limit > 0 else { return [] }
+        func first(in source: NSString) -> [NSRange] {
+            var found: [NSRange] = []
+            regex.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, stop in
+                guard let match else { return }
+                found.append(match.range)
+                if found.count >= limit { stop.pointee = true }
+            }
+            return found
+        }
+        var source = text
+        var matches = first(in: source)
         if matches.isEmpty {
             // The index ignores accents; so does this second look.
-            let folded = text.folding(options: .diacriticInsensitive, locale: nil)
-            source = folded as NSString
-            matches = regex.matches(in: folded, range: NSRange(location: 0, length: source.length))
+            source = text.folding(options: .diacriticInsensitive, locale: nil) as NSString
+            matches = first(in: source)
         }
-        return matches.prefix(limit).enumerated().map { ordinal, match in
-            let range = match.range
+        return matches.enumerated().map { ordinal, range in
             let start = max(0, range.location - 60)
             let end = min(source.length, range.location + range.length + 90)
             var before = source.substring(with: NSRange(location: start, length: range.location - start))
@@ -71,14 +81,28 @@ actor SearchIndex {
         var handle: OpaquePointer?
         if sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK {
             db = handle
+            sqlite3_exec(handle, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000;", nil, nil, nil)
+            // An index from an older version is built again: it's only a cache of the books' words.
+            var version: Int32 = 0
+            var statement: OpaquePointer?
+            if sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &statement, nil) == SQLITE_OK, sqlite3_step(statement) == SQLITE_ROW {
+                version = sqlite3_column_int(statement, 0)
+            }
+            sqlite3_finalize(statement)
+            if version < Self.version {
+                sqlite3_exec(handle, "DROP TABLE IF EXISTS parts; DROP TABLE IF EXISTS done;", nil, nil, nil)
+            }
+            // The book is indexed too, so a search of one book is the index's work, not a filter after it; the
+            // prefix index answers the first letter or two typed without merging every word that starts with them.
             sqlite3_exec(handle, """
-                PRAGMA journal_mode = WAL;
-                PRAGMA synchronous = NORMAL;
-                CREATE VIRTUAL TABLE IF NOT EXISTS parts USING fts5(book UNINDEXED, part UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2');
+                CREATE VIRTUAL TABLE IF NOT EXISTS parts USING fts5(book, part UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3');
                 CREATE TABLE IF NOT EXISTS done (book TEXT PRIMARY KEY) WITHOUT ROWID;
+                PRAGMA user_version = \(Self.version);
                 """, nil, nil, nil)
         }
     }
+
+    private static let version = 2
 
     isolated deinit { sqlite3_close(db) }
 
@@ -116,30 +140,38 @@ actor SearchIndex {
         query("DELETE FROM done WHERE book = ?", [book]) { _ in }
     }
 
-    /// Every match, in reading order within each book; across all books, at most `perBook` from each.
+    /// Every match, in reading order within each book; across all books, at most `perBook` from each. A search
+    /// that's been overtaken (its task cancelled) stops where it is.
     func search(_ text: String, book: String? = nil, limit: Int = 400, perBook: Int = 400) -> [SearchHit] {
         let query = SearchQuery(text)
-        guard !query.isEmpty else { return [] }
-        var rows: [(book: String, part: Int, body: String)] = []
-        let sql = "SELECT book, part, body FROM parts WHERE parts MATCH ?" + (book == nil ? "" : " AND book = ?")
-        self.query(sql, book.map { [query.match, $0] } ?? [query.match]) { row in
-            rows.append((String(cString: sqlite3_column_text(row, 0)), Int(sqlite3_column_int64(row, 1)),
-                         String(cString: sqlite3_column_text(row, 2))))
-        }
-        rows.sort { ($0.book, $0.part) < ($1.book, $1.part) }
+        guard !query.isEmpty, let regex = query.regex else { return [] }
+        // A book's chapters go in together and in order, so the index's own order is reading order. Only the
+        // chapters still wanted are read: a book that has given all it may is passed over.
+        let match = book.map { "book : \"\($0)\" AND body : \(query.match)" } ?? "body : \(query.match)"
         var hits: [SearchHit] = []
         var counts: [String: Int] = [:]
-        for row in rows {
-            let room = min(limit - hits.count, perBook - counts[row.book, default: 0])
-            guard room > 0 else { continue }
-            let found = query.hits(in: row.body, book: row.book, part: row.part, limit: room)
-            counts[row.book, default: 0] += found.count
+        self.query("SELECT book, part, body FROM parts WHERE parts MATCH ? ORDER BY rowid", [match]) { row in
+            guard hits.count < limit, !Task.isCancelled else { return false }
+            let book = String(cString: sqlite3_column_text(row, 0))
+            let room = min(limit - hits.count, perBook - counts[book, default: 0])
+            guard room > 0 else { return true }
+            // Straight from the index's bytes: no Swift string on the way.
+            let text = NSString(bytes: sqlite3_column_text(row, 2), length: Int(sqlite3_column_bytes(row, 2)), encoding: NSUTF8StringEncoding) ?? ""
+            let found = query.hits(in: text, book: book,
+                                   part: Int(sqlite3_column_int64(row, 1)), limit: room, regex: regex)
+            counts[book, default: 0] += found.count
             hits.append(contentsOf: found)
+            return true
         }
         return hits
     }
 
     private func query(_ sql: String, _ values: [Any], row: (OpaquePointer) -> Void) {
+        query(sql, values) { row($0); return true }
+    }
+
+    /// Steps through the rows while `row` says to go on.
+    private func query(_ sql: String, _ values: [Any], row: (OpaquePointer) -> Bool) {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
         defer { sqlite3_finalize(statement) }
@@ -150,6 +182,6 @@ actor SearchIndex {
             default: sqlite3_bind_null(statement, Int32(i + 1))
             }
         }
-        while sqlite3_step(statement) == SQLITE_ROW { row(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW, row(statement) {}
     }
 }

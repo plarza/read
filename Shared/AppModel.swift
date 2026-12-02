@@ -51,6 +51,10 @@ final class AppModel {
     static let isTesting = ProcessInfo.processInfo.environment["READ_TESTING"] == "1"
 
     init() {
+        #if DEBUG || BENCH
+        Bench.mark("model made")
+        if Bench.on { Task { await Bench.run(self) } }
+        #endif
         #if DEBUG
         // Tests and screenshots: `READ_ADD` names files (or folders of them) to add at launch, `READ_OPEN` a title to open.
         let environment = ProcessInfo.processInfo.environment

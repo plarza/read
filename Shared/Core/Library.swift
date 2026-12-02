@@ -70,8 +70,14 @@ final class Library {
     @ObservationIgnored var changed: () -> Void = {}
 
     init(storage: Storage) {
+        #if DEBUG || BENCH
+        Bench.mark("library start")
+        #endif
         self.storage = storage
         index = SearchIndex(url: storage.index)
+        #if DEBUG || BENCH
+        Bench.mark("index opened")
+        #endif
         let names = (try? FileManager.default.contentsOfDirectory(atPath: storage.records.path)) ?? []
         for name in names where name.hasSuffix(".json") {
             if let data = try? Data(contentsOf: storage.records.appending(path: name)), let book = Records.decode(Book.self, from: data) {
@@ -79,6 +85,9 @@ final class Library {
             }
         }
         shelves = (try? Data(contentsOf: storage.shelves)).flatMap { Records.decode([Shelf].self, from: $0) } ?? []
+        #if DEBUG || BENCH
+        Bench.mark("library read")
+        #endif
     }
 
     // MARK: Reading
@@ -88,6 +97,22 @@ final class Library {
     var liveShelves: [Shelf] { shelves.filter { !$0.removed.value } }
 
     func book(_ id: String) -> Book? { records[id] }
+
+    static let perBook = 12
+
+    /// What a search field shows for its words, in one book or all of them. A search the next letter overtakes
+    /// stops where it is, and gives nil. One book is searched as each letter is typed: it takes a few
+    /// milliseconds. Every book takes tens, so that waits for the typing to pause a moment (a tenth of a second),
+    /// rather than spend them on words about to change.
+    func find(_ text: String, in book: String? = nil) async -> [SearchHit]? {
+        if book == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return nil }
+        }
+        // Across the library, the first few from each book; the rest are in that book's own search.
+        let found = if let book { await index.search(text, book: book) } else { await index.search(text, limit: 600, perBook: Self.perBook) }
+        return Task.isCancelled ? nil : found
+    }
 
     /// The book's file, once it's on this device.
     func file(_ book: Book) -> URL? { storage.has(book.id) ? storage.file(book.id) : nil }
@@ -232,8 +257,28 @@ final class Library {
 
     // MARK: Saving
 
+    /// Books changed in memory and not yet written. Reading changes a book's place every page, so writes wait a
+    /// moment and go together: a page turned every second writes once a second, not once a page.
+    @ObservationIgnored private var unsaved: Set<String> = []
+    @ObservationIgnored private var writing: Task<Void, Never>?
+
     private func save(_ book: Book) {
-        storage.write(Records.encode(book), to: storage.record(book.id))
+        unsaved.insert(book.id)
+        guard writing == nil else { return }
+        writing = Task {
+            try? await Task.sleep(for: .seconds(1))
+            flush()
+        }
+    }
+
+    /// Writes every changed book now: before the app goes to the background or quits.
+    func flush() {
+        writing?.cancel()
+        writing = nil
+        for id in unsaved {
+            if let book = records[id] { storage.write(Records.encode(book), to: storage.record(id)) }
+        }
+        unsaved.removeAll()
     }
 
     private func saveShelves() {
@@ -269,10 +314,22 @@ final class Library {
         let done = await index.books
         let waiting = books.filter { !done.contains($0.id) && storage.has($0.id) }
         indexing = waiting.count
-        for book in waiting {
-            let parts = await Self.words(of: storage.file(book.id), format: book.format)
-            await index.add(book: book.id, parts: parts)
-            indexing -= 1
+        // A few books read at once, each on a core of its own, while the index takes in the last: the same work,
+        // done sooner, so the processor is back at rest sooner.
+        let width = min(3, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
+        await withTaskGroup(of: (Book, [(part: Int, text: String)]).self) { group in
+            var queue = waiting.makeIterator()
+            func start() {
+                guard let book = queue.next() else { return }
+                let file = storage.file(book.id)
+                group.addTask { (book, await Self.words(of: file, format: book.format)) }
+            }
+            for _ in 0..<width { start() }
+            for await (book, parts) in group {
+                start()
+                await index.add(book: book.id, parts: parts)
+                indexing -= 1
+            }
         }
         for gone in done where records[gone]?.removed.value != false { await index.remove(book: gone) }
     }

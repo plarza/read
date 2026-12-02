@@ -19,8 +19,11 @@ struct ReadMacApp: App {
                     AccountSync.shared.run()
                 }
                 .task {
-                    ReaderPage.warm()
                     AccountSync.shared.start()
+                    Task(priority: .utility) {
+                        try? await Task.sleep(for: .milliseconds(500))
+                        ReaderPage.warm()
+                    }
                     await model.library.reindex()
                 }
         }
@@ -46,6 +49,15 @@ struct ReadMacApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// The place in the book, and anything else changed in the last second, is written before Read quits.
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared.library.flush() }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared.library.flush() }
+    }
 
     /// A book dropped on the Dock icon, or opened with Read from Finder.
     func application(_ application: NSApplication, open urls: [URL]) {

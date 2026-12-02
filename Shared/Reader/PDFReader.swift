@@ -121,12 +121,37 @@ final class PDFReader {
         // Opening a PDF never read isn't reading it: only moving off its page keeps a place.
         guard index != pageIndex else { return }
         pageIndex = index
-        let place = Place(anchor: "page:\(index)", progress: progress, chapter: chapterTitle)
-        let last = index >= pageCount - 1
+        if !scrubbing { keep() }
+    }
+
+    private func keep() {
+        let place = Place(anchor: "page:\(pageIndex)", progress: progress, chapter: chapterTitle)
+        let last = pageIndex >= pageCount - 1
         library.update(id) { book in
             book.place.set(place)
             if last { book.finished.set(true) }
         }
+    }
+
+    // MARK: The slider
+
+    /// The slider is being dragged: the pages follow it, and the place is saved once it's let go.
+    @ObservationIgnored private var scrubbing = false
+
+    func scrub(to progress: Double) {
+        scrubbing = true
+        guard let view, let page = document.page(at: index(of: progress)), view.currentPage != page else { return }
+        view.go(to: page)
+    }
+
+    func endScrub(at progress: Double) {
+        scrubbing = false
+        go(progress: progress)
+        keep()
+    }
+
+    private func index(of progress: Double) -> Int {
+        min(max(0, Int((progress * Double(pageCount - 1)).rounded())), pageCount - 1)
     }
 
     // MARK: Going places
@@ -157,7 +182,7 @@ final class PDFReader {
     }
 
     func go(progress: Double) {
-        go(page: Int((progress * Double(pageCount - 1)).rounded()))
+        go(page: index(of: progress))
     }
 
     func go(anchor: String) {

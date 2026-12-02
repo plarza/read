@@ -8,7 +8,7 @@ options:
 packages:
   AzaUI:
     url: https://github.com/plarza/ui
-    from: 0.14.0
+    from: 0.15.0
   # Imported directly (the sync client), not only through AzaUI.
   AzaKit:
     url: https://github.com/plarza/protocol

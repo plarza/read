@@ -105,6 +105,39 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { self.remaining == left && self.app.staticTexts["reader.progress"].label == progress }, "reopened at \(remaining)")
     }
 
+    func testTheSliderGoesAnywhereAndThePlaceIsKept() {
+        open("The Lantern Road", chapter: 0)
+        controls()
+        let slider = app.sliders["reader.scrubber"]
+        slider.adjust(toNormalizedSliderPosition: 0.7)
+        XCTAssertTrue(poll { (60...80).contains(self.percent) }, "the slider went to \(percent)%")
+        // Back to where it was before the slider, offered and kept.
+        XCTAssertTrue(app.buttons["Back to Your Page"].waitForExistence(timeout: 3), "no way back")
+        // Further on, within the chapter it's on. (A slider is only so precise under test: a step that small can
+        // land on the same page.)
+        let there = percent
+        slider.adjust(toNormalizedSliderPosition: 0.8)
+        XCTAssertTrue(poll { self.percent > there }, "still at \(percent)%")
+        let progress = app.staticTexts["reader.progress"].label
+        close()
+        open("The Lantern Road")
+        XCTAssertTrue(poll { self.app.staticTexts["reader.progress"].label == progress },
+                      "opened at \(app.staticTexts["reader.progress"].label), left at \(progress)")
+    }
+
+    func testLeavingTheAppAndComingBackKeepsTheBookAndItsPlace() {
+        open("The Lantern Road", chapter: 2)
+        turn(2)
+        let place = remaining, progress = app.staticTexts["reader.progress"].label
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        wait(app.staticTexts["reader.remaining"])
+        settle()
+        XCTAssertTrue(poll { self.remaining == place && self.app.staticTexts["reader.progress"].label == progress },
+                      "came back to \(remaining) \(app.staticTexts["reader.progress"].label), was \(place) \(progress)")
+        XCTAssertTrue(app.webViews.staticTexts.count > 0, "the page came back empty")
+    }
+
     func testContentsGoToAChapterAndSwipingPastItsEndGoesToTheNext() {
         open("The Lantern Road")
         controls()
@@ -312,6 +345,9 @@ final class ReadUITests: XCTestCase {
     }
 
     private var remaining: String { app.staticTexts["reader.remaining"].exists ? app.staticTexts["reader.remaining"].label : "" }
+
+    /// How far through the book, from the footer.
+    private var percent: Int { Int(app.staticTexts["reader.progress"].label.filter(\.isNumber)) ?? -1 }
 
     /// The pages left in the chapter, from the footer.
     private var left: Int { Int(remaining.split(separator: " ").first ?? "") ?? 0 }

@@ -578,6 +578,10 @@
       if (direction < 0 && s.scrollTop <= 2) { post('edge', { direction }); return; }
       s.scrollBy({ top: direction * step, behavior: 'instant' });
     }
+    // Said at once, not when the scroll has settled: the page has already moved.
+    clearTimeout(scrollTimer);
+    take();
+    report(false);
   }
 
   document.addEventListener('click', (e) => {
@@ -663,11 +667,15 @@
     }
   });
 
+  // A swipe or a scroll has come to rest: the end of the scroll says so, and where that isn't told, a pause does.
   let scrollTimer = 0;
+  function rested() { clearTimeout(scrollTimer); if (relaying) return; if (moved()) take(); report(false); }
+  const scrollEnds = 'onscrollend' in window;
   document.addEventListener('scroll', () => {
     clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => { if (relaying) return; if (moved()) take(); report(false); }, 140);
+    scrollTimer = setTimeout(rested, scrollEnds ? 400 : 140);
   }, { passive: true, capture: true });
+  if (scrollEnds) document.addEventListener('scrollend', rested, { passive: true, capture: true });
 
   let size = [window.innerWidth, window.innerHeight];
   window.addEventListener('resize', () => {

@@ -244,11 +244,7 @@ struct BookSearchPanel: View {
         }
         .onAppear { typing = true }
         .task(id: "\(text) \(model.library.indexing)") {
-            // While typing, only once it pauses.
-            try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled else { return }
-            let found = await model.library.index.search(text, book: id)
-            guard !Task.isCancelled else { return }
+            guard let found = await model.library.find(text, in: id) else { return }
             // Indexing reruns the search; the list only changes if what it found did, so a tap isn't lost to a redraw.
             if found != hits { hits = found }
             searched = text

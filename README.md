@@ -33,6 +33,7 @@ Needs Xcode 27 and XcodeGen.
 | Install on this Mac and send the iPhone build to TestFlight | `scripts/deploy.sh` |
 | Send to TestFlight only | `scripts/testflight.sh` |
 | Copy this Mac's Readest library in | `scripts/import-readest.sh` |
+| Time search, opening, pages, the slider, launch, CPU and memory (Release, Simulator, this Mac's library) | `scripts/bench.sh out.json`, then `scripts/bench-compare.py before.json after.json` |
 | Build the Read node | `cd node && cargo build --release` |
 
 The node runs on azalab-1 from this repository's flake (`nixosModules.default`, settings `READ_QUOTA`, `READ_QUOTAS`, `READ_MAX_TOTAL`).

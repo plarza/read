@@ -14,7 +14,6 @@ struct ReaderScreen: View {
     @State private var open: OpenBook?
     @State private var failure: String?
     @State private var controls = false
-    @State private var scrub: Double?
     #if os(macOS)
     @State private var pointer = CGPoint.zero
     @State private var hide: Task<Void, Never>?
@@ -40,9 +39,9 @@ struct ReaderScreen: View {
             colors.pageColor.ignoresSafeArea()
             if let open {
                 VStack(spacing: 0) {
-                    header(open)
+                    ReaderHeader(open: open, title: book?.title.value ?? "", colors: colors, accent: accent, controls: controls, height: top)
                     page(open)
-                    footer(open)
+                    ReaderFooter(open: open, colors: colors, controls: controls, height: bottom)
                 }
                 .overlay { placed(marker(open), near: open.markRect) }
                 .overlay(alignment: .bottom) {
@@ -72,7 +71,7 @@ struct ReaderScreen: View {
                     #endif
                 }
                 .overlay(alignment: .bottom) {
-                    if controls { scrubber(open).transition(.opacity.combined(with: .offset(y: 8))) }
+                    if controls { Scrubber(open: open, title: book?.title.value ?? "").transition(.opacity.combined(with: .offset(y: 8))) }
                 }
             } else if let failure {
                 unopened("Can't Open This Book", "book.closed", failure)
@@ -157,49 +156,6 @@ struct ReaderScreen: View {
             PDFPages(reader: reader, mode: typography.mode, background: colors.pageColor)
                 .accessibilityIdentifier("reader.page")
         }
-    }
-
-    /// The chapter's name, quietly, above the page.
-    private func header(_ open: OpenBook) -> some View {
-        Text(open.heading ?? book?.title.value ?? "")
-            .font(.caption.weight(.medium))
-            .lineLimit(1)
-            .foregroundStyle(colors.inkColor.opacity(0.42))
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 90)
-            .frame(height: top, alignment: .center)
-            .opacity(controls ? 0 : 1)
-            .overlay(alignment: .topTrailing) {
-                // A bookmarked page wears a ribbon at its corner.
-                if open.bookmarked, !controls {
-                    Image(systemName: "bookmark.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        // In the page's own ink, unless a colour was chosen.
-                        .foregroundStyle(accent == Accent.standard ? colors.inkColor : Color(hex: accent))
-                        .padding(.trailing, 24)
-                        #if os(macOS)
-                        .padding(.top, 14)
-                        #else
-                        .padding(.top, 6)
-                        #endif
-                        .accessibilityLabel("Bookmarked")
-                        .transition(.opacity)
-                }
-            }
-    }
-
-    private func footer(_ open: OpenBook) -> some View {
-        HStack {
-            Text(open.remaining).accessibilityIdentifier("reader.remaining")
-            Spacer()
-            Text((scrub ?? open.progress).percent).accessibilityIdentifier("reader.progress")
-        }
-        .font(.caption.weight(.medium))
-        .monospacedDigit()
-        .foregroundStyle(colors.inkColor.opacity(0.42))
-        .frame(height: bottom)
-        .padding(.horizontal, 24)
-        .opacity(controls || !open.ready ? 0 : 1)
     }
 
     // MARK: Controls
@@ -303,41 +259,6 @@ struct ReaderScreen: View {
         Binding(get: { model.panel == which }, set: { if !$0, model.panel == which { model.panel = nil } })
     }
 
-    /// Where you are, and a slider to anywhere in the book.
-    private func scrubber(_ open: OpenBook) -> some View {
-        let at = scrub ?? open.progress
-        let lines = open.contents
-        let heading = scrub == nil ? open.heading : lines.last { $0.progress <= at + 0.0001 }?.title
-        return VStack(spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(heading ?? book?.title.value ?? "")
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                Spacer(minLength: 12)
-                Text(scrub == nil ? "\(open.left) · \(at.percent)" : at.percent)
-                    .font(.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Slider(value: Binding(get: { at }, set: { scrub = $0 }), in: 0...1) { editing in
-                if !editing, let scrub {
-                    open.markReturn()
-                    open.go(progress: scrub)
-                    self.scrub = nil
-                }
-            }
-            .controlSize(.small)
-            .accessibilityIdentifier("reader.scrubber")
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 8)
-    }
 
     /// Puts the colours just under what they colour, or just over it when there's no room under it. Without a
     /// place (a PDF's selection), they sit at the foot of the page.
@@ -515,5 +436,107 @@ private extension View {
             .presentationDetents(panel == .search ? [.large] : panel == .appearance ? [.height(720), .large] : [.medium, .large])
             .presentationDragIndicator(.visible)
             #endif
+    }
+}
+
+/// The chapter's name, quietly, above the page, and the ribbon of a bookmarked page. Its own view, so a page turn
+/// redraws only this, not the reader around it.
+private struct ReaderHeader: View {
+    let open: OpenBook
+    let title: String
+    let colors: PaperColors
+    let accent: String
+    let controls: Bool
+    let height: CGFloat
+
+    var body: some View {
+        Text(open.heading ?? title)
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .foregroundStyle(colors.inkColor.opacity(0.42))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 90)
+            .frame(height: height, alignment: .center)
+            .opacity(controls ? 0 : 1)
+            .overlay(alignment: .topTrailing) {
+                // A bookmarked page wears a ribbon at its corner.
+                if open.bookmarked, !controls {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        // In the page's own ink, unless a colour was chosen.
+                        .foregroundStyle(accent == Accent.standard ? colors.inkColor : Color(hex: accent))
+                        .padding(.trailing, 24)
+                        #if os(macOS)
+                        .padding(.top, 14)
+                        #else
+                        .padding(.top, 6)
+                        #endif
+                        .accessibilityLabel("Bookmarked")
+                        .transition(.opacity)
+                }
+            }
+    }
+}
+
+/// How much of the chapter is left, and how far through the book, under the page.
+private struct ReaderFooter: View {
+    let open: OpenBook
+    let colors: PaperColors
+    let controls: Bool
+    let height: CGFloat
+
+    var body: some View {
+        HStack {
+            Text(open.remaining).accessibilityIdentifier("reader.remaining")
+            Spacer()
+            Text(open.progress.percent).accessibilityIdentifier("reader.progress")
+        }
+        .font(.caption.weight(.medium))
+        .monospacedDigit()
+        .foregroundStyle(colors.inkColor.opacity(0.42))
+        .frame(height: height)
+        .padding(.horizontal, 24)
+        .opacity(controls || !open.ready ? 0 : 1)
+    }
+}
+
+/// Where you are, and a slider to anywhere in the book. The page follows the slider as it's dragged.
+private struct Scrubber: View {
+    let open: OpenBook
+    let title: String
+    /// Where the slider is while it's held: the page catches up with it.
+    @State private var held: Double?
+
+    var body: some View {
+        let at = held ?? open.progress
+        let heading = held == nil ? open.heading : open.contents.last { $0.progress <= at + 0.0001 }?.title
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(heading ?? title)
+                    .font(.footnote.weight(.semibold))
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+                Spacer(minLength: 12)
+                Text(held == nil ? "\(open.left) · \(at.percent)" : at.percent)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Slider(value: Binding(get: { at }, set: { held = $0; open.scrubbing(to: $0) }), in: 0...1) { editing in
+                if !editing, let held {
+                    open.scrubbed(to: held)
+                    self.held = nil
+                }
+            }
+            .controlSize(.small)
+            .accessibilityIdentifier("reader.scrubber")
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .frame(maxWidth: 560)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 }

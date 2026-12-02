@@ -112,11 +112,7 @@ enum OpenBook {
     var contents: [Line] {
         switch self {
         case .epub(let r):
-            let starts = r.publication.starts
-            return r.publication.contents.map { entry in
-                let chapter = r.publication.chapter(path: entry.path) ?? 0
-                return Line(id: entry.id, title: entry.title, level: entry.level, progress: starts.indices.contains(chapter) ? starts[chapter] : 0)
-            }
+            return r.lines
         case .pdf(let r):
             return r.contents.map { Line(id: $0.id, title: $0.title, level: $0.level, progress: r.pageCount > 1 ? Double($0.page) / Double(r.pageCount - 1) : 0) }
         }
@@ -163,6 +159,22 @@ enum OpenBook {
         switch self {
         case .epub(let r): r.go(progress: progress)
         case .pdf(let r): r.go(progress: progress)
+        }
+    }
+
+    /// The slider is being dragged: the page follows it.
+    func scrubbing(to progress: Double) {
+        switch self {
+        case .epub(let r): r.scrub(to: progress)
+        case .pdf(let r): r.scrub(to: progress)
+        }
+    }
+
+    /// The slider was let go.
+    func scrubbed(to progress: Double) {
+        switch self {
+        case .epub(let r): r.endScrub(at: progress)
+        case .pdf(let r): r.endScrub(at: progress)
         }
     }
 
