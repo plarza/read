@@ -66,6 +66,14 @@ enum OpenBook {
         }
     }
 
+    /// The page is laid out and has said where it is: until then, page counts would be guesses.
+    var ready: Bool {
+        switch self {
+        case .epub(let r): r.shown
+        case .pdf: true
+        }
+    }
+
     var bookmarked: Bool {
         switch self {
         case .epub(let r): !r.bookmarksHere.isEmpty
@@ -77,6 +85,14 @@ enum OpenBook {
         switch self {
         case .epub(let r): r.selection != nil
         case .pdf(let r): r.hasSelection
+        }
+    }
+
+    /// Where the selection, or the highlight that was tapped, is on the page: the colours go beside it.
+    var markRect: CGRect? {
+        switch self {
+        case .epub(let r): r.tapped?.rect ?? r.selection?.rect
+        case .pdf(let r): r.tapped?.rect
         }
     }
 
@@ -177,6 +193,11 @@ enum OpenBook {
 
     func forgetReturn() {
         if case .epub(let r) = self { r.forgetReturn() }
+    }
+
+    /// Before a jump: remember where the reader was, to offer the way back.
+    func markReturn() {
+        if case .epub(let r) = self { r.markReturn() }
     }
 
     func toggleBookmark() {

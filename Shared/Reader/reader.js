@@ -77,11 +77,11 @@
       pre { white-space: pre-wrap !important; }
       table { max-width: 100% !important; }
       ::selection { background: ${t.selection}; }
-      ::highlight(read-yellow) { background-color: ${t.dark ? 'rgba(255, 214, 10, 0.34)' : 'rgba(255, 214, 10, 0.42)'}; }
-      ::highlight(read-green) { background-color: ${t.dark ? 'rgba(48, 209, 88, 0.32)' : 'rgba(52, 199, 89, 0.36)'}; }
-      ::highlight(read-blue) { background-color: ${t.dark ? 'rgba(10, 132, 255, 0.36)' : 'rgba(0, 122, 255, 0.28)'}; }
-      ::highlight(read-pink) { background-color: ${t.dark ? 'rgba(255, 55, 95, 0.36)' : 'rgba(255, 45, 85, 0.28)'}; }
-      ::highlight(read-purple) { background-color: ${t.dark ? 'rgba(191, 90, 242, 0.38)' : 'rgba(175, 82, 222, 0.30)'}; }
+      ::highlight(read-yellow) { background-color: ${t.dark ? 'rgba(255, 204, 0, 0.46)' : 'rgba(255, 214, 10, 0.42)'}; }
+      ::highlight(read-green) { background-color: ${t.dark ? 'rgba(48, 209, 88, 0.44)' : 'rgba(52, 199, 89, 0.36)'}; }
+      ::highlight(read-blue) { background-color: ${t.dark ? 'rgba(10, 132, 255, 0.48)' : 'rgba(0, 122, 255, 0.28)'}; }
+      ::highlight(read-pink) { background-color: ${t.dark ? 'rgba(255, 55, 95, 0.46)' : 'rgba(255, 45, 85, 0.28)'}; }
+      ::highlight(read-purple) { background-color: ${t.dark ? 'rgba(191, 90, 242, 0.5)' : 'rgba(175, 82, 222, 0.30)'}; }
       ::highlight(read-found) { background-color: ${t.found}; color: ${t.dark ? '#000' : 'inherit'}; }
       [data-read-rail] { position: absolute; left: 0; top: 0; height: 1px; display: flex; pointer-events: none; visibility: hidden; }
       [data-read-rail] > i { flex: 0 0 auto; height: 1px; scroll-snap-align: start; scroll-snap-stop: always; }

@@ -32,6 +32,8 @@ final class PDFReader {
     @ObservationIgnored private var marks: [String: [PDFAnnotation]] = [:]
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     @ObservationIgnored private var found: PDFSelection?
+    /// A search result asked for before the view existed.
+    @ObservationIgnored private var pending: (SearchHit, SearchQuery)?
 
     enum Failure: LocalizedError {
         case unreadable, locked
@@ -86,6 +88,10 @@ final class PDFReader {
         view.document = document
         if let page = document.page(at: pageIndex) { view.go(to: page) }
         for highlight in library.book(id)?.highlights ?? [] where !highlight.removed { draw(highlight) }
+        if let (hit, query) = pending {
+            pending = nil
+            go(to: hit, query: query)
+        }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .PDFViewPageChanged, object: view, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.moved() }
@@ -111,6 +117,7 @@ final class PDFReader {
     private func moved() {
         guard let view, let page = view.currentPage else { return }
         let index = document.index(for: page)
+        if EPUBReader.traces { Log.note("pdf: on page \(index), was \(pageIndex)") }
         // Opening a PDF never read isn't reading it: only moving off its page keeps a place.
         guard index != pageIndex else { return }
         pageIndex = index
@@ -131,8 +138,22 @@ final class PDFReader {
     }
 
     func go(page index: Int) {
-        guard let page = document.page(at: min(max(0, index), pageCount - 1)) else { return }
-        view?.go(to: page)
+        let index = min(max(0, index), pageCount - 1)
+        // Before the view exists (a search result opening the book), it starts there instead.
+        guard let view else { pageIndex = index; return }
+        guard let page = document.page(at: index) else { return }
+        view.go(to: page)
+        settle(on: page)
+    }
+
+    /// A jump made while a panel closes can be undone by the layout that follows; once that's over, it's made
+    /// again if the view isn't on the page.
+    private func settle(on page: PDFPage, selection: PDFSelection? = nil) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let view, view.currentPage != page else { return }
+            if let selection { view.go(to: selection) } else { view.go(to: page) }
+        }
     }
 
     func go(progress: Double) {
@@ -146,6 +167,11 @@ final class PDFReader {
 
     /// Shows a search result: its page, with the match lit.
     func go(to hit: SearchHit, query: SearchQuery) {
+        if EPUBReader.traces { Log.note("pdf: go to hit on page \(hit.part), view \(view != nil)") }
+        guard view != nil else {
+            pending = (hit, query)
+            return go(page: hit.part)
+        }
         guard let page = document.page(at: hit.part), let view else { return go(page: hit.part) }
         let text = (page.string ?? "") as NSString
         let regex = try? NSRegularExpression(pattern: query.pattern.replacing("[^\\p{L}\\p{N}]+", with: "[^\\p{L}\\p{N}]*\\s*[^\\p{L}\\p{N}]*"), options: [.caseInsensitive])
@@ -158,6 +184,7 @@ final class PDFReader {
         found = selection
         view.highlightedSelections = [selection]
         view.go(to: selection)
+        settle(on: page, selection: selection)
     }
 
     func clearFound() {

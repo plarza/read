@@ -67,7 +67,7 @@ struct ContentsPanel: View {
 
     private func contentsRow(_ line: OpenBook.Line, current: Bool) -> some View {
         Button {
-            open.forgetReturn()
+            open.markReturn()
             open.go(line: line.id)
             done()
         } label: {
@@ -113,7 +113,7 @@ struct ContentsPanel: View {
                 ContentUnavailableView("No Highlights", systemImage: "highlighter", description: Text("Select some text, then pick a colour."))
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(grouped(list, anchor: \.anchor).enumerated()), id: \.offset) { _, group in
                             Section {
                                 ForEach(group.marks) { highlight in highlightRow(highlight) }
@@ -131,7 +131,7 @@ struct ContentsPanel: View {
 
     private func highlightRow(_ highlight: Highlight) -> some View {
         Button {
-            open.forgetReturn()
+            open.markReturn()
             open.go(anchor: highlight.anchor)
             done()
         } label: {
@@ -155,7 +155,7 @@ struct ContentsPanel: View {
         }
         .buttonStyle(RowStyle())
         .contextMenu { Button("Remove Highlight", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
-        .accessibilityIdentifier("highlight.\(highlight.id.prefix(8))")
+        .accessibilityIdentifier("highlight.\(highlight.id)")
     }
 
     private func bookmarks(_ list: [Bookmark]) -> some View {
@@ -164,7 +164,7 @@ struct ContentsPanel: View {
                 ContentUnavailableView("No Bookmarks", systemImage: "bookmark", description: Text("Mark a page with the bookmark button."))
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(grouped(list, anchor: \.anchor).enumerated()), id: \.offset) { _, group in
                             Section {
                                 ForEach(group.marks) { mark in bookmarkRow(mark) }
@@ -182,7 +182,7 @@ struct ContentsPanel: View {
 
     private func bookmarkRow(_ mark: Bookmark) -> some View {
         Button {
-            open.forgetReturn()
+            open.markReturn()
             open.go(anchor: mark.anchor)
             done()
         } label: {
@@ -205,7 +205,7 @@ struct ContentsPanel: View {
         }
         .buttonStyle(RowStyle())
         .contextMenu { Button("Remove Bookmark", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
-        .accessibilityIdentifier("bookmark.\(mark.id.prefix(8))")
+        .accessibilityIdentifier("bookmark.\(mark.id)")
     }
 
     private func groupHeader(_ title: String) -> some View {
@@ -217,7 +217,6 @@ struct ContentsPanel: View {
             .padding(.horizontal, 8)
             .padding(.top, 14)
             .padding(.bottom, 4)
-            .background(.bar)
     }
 }
 
@@ -230,6 +229,8 @@ struct BookSearchPanel: View {
     @State private var text = ""
     @State private var hits: [SearchHit] = []
     @State private var searched = ""
+    /// Indexed and found to have no words: pictures of pages.
+    @State private var textless = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -248,10 +249,10 @@ struct BookSearchPanel: View {
             guard !Task.isCancelled else { return }
             let found = await model.library.index.search(text, book: id)
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.15)) {
-                hits = found
-                searched = text
-            }
+            // Indexing reruns the search; the list only changes if what it found did, so a tap isn't lost to a redraw.
+            if found != hits { hits = found }
+            searched = text
+            if model.library.indexing == 0 { textless = !(await model.library.index.hasText(id)) }
         }
     }
 
@@ -259,7 +260,10 @@ struct BookSearchPanel: View {
     private var results: some View {
         if hits.isEmpty {
             Group {
-                if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
+                if textless {
+                    ContentUnavailableView("No Text to Search", systemImage: "doc.text.image",
+                                           description: Text("This book's pages are pictures, with no text in them."))
+                } else if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
                     ContentUnavailableView.search(text: searched)
                 } else if model.library.indexing > 0 {
                     ContentUnavailableView("Reading Your Books", systemImage: "text.magnifyingglass", description: Text("Search is ready in a moment."))
@@ -270,7 +274,7 @@ struct BookSearchPanel: View {
             .frame(maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     Text(hits.count == 1 ? "1 match" : "\(hits.count) matches")
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
@@ -280,7 +284,8 @@ struct BookSearchPanel: View {
                         Section {
                             ForEach(group.hits) { hit in
                                 Button {
-                                    open.forgetReturn()
+                                    if EPUBReader.traces { Log.note("search: tapped hit on part \(hit.part)") }
+                                    open.markReturn()
                                     open.go(to: hit, query: SearchQuery(text))
                                     done()
                                 } label: {
@@ -301,13 +306,13 @@ struct BookSearchPanel: View {
                                 .padding(.horizontal, 8)
                                 .padding(.top, 14)
                                 .padding(.bottom, 2)
-                                .background(.bar)
-                        }
+                                        }
                     }
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
     }
 

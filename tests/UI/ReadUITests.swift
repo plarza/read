@@ -16,7 +16,6 @@ final class ReadUITests: XCTestCase {
             app.launchEnvironment["READ_LIBRARY"] = NSTemporaryDirectory() + "read-ui-\(UUID().uuidString)"
             app.launchEnvironment["READ_ADD"] = Self.fixtures
             app.launchEnvironment["READ_TESTING"] = "1"
-            app.launchEnvironment["READ_TRACE"] = "1"
             app.launchPastSignIn()
             Self.launched = true
             wait(book("The Lantern Road"), 20)
@@ -222,7 +221,12 @@ final class ReadUITests: XCTestCase {
         controls()
         app.buttons["reader.search"].tap()
         wait(app.textFields["search.field"]).typeText("cringle")
-        wait(app.buttons["search.hit"].firstMatch, 20).tap()
+        // A fresh library is still being read for search; results settle once it's done.
+        XCTAssertTrue(poll(20) { !self.app.staticTexts["Reading Your Books"].exists && self.app.buttons["search.hit"].exists })
+        let hit = wait(app.buttons["search.hit"].firstMatch, 20)
+        // The sheet grows for the keyboard; a tap during that lands where the result was a moment ago.
+        settle()
+        hit.tap()
         XCTAssertTrue(poll { self.remaining == "Page 3 of 4" }, remaining)
         controls()
         app.buttons["reader.bookmark"].tap()
@@ -243,6 +247,9 @@ final class ReadUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Lets an animation finish before a tap that depends on where something is.
+    private func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.8)) }
 
     private func book(_ title: String) -> XCUIElement { app.buttons["book.\(title)"] }
 

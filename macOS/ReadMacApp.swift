@@ -140,11 +140,9 @@ struct MacRootView: View {
             if let id = model.reading {
                 ReaderScreen(id: id).id(id)
                     .toolbarVisibility(.hidden, for: .windowToolbar)
-                    .transition(.opacity)
             }
         }
         .quietTint()
-        .animation(.snappy(duration: 0.2), value: model.reading)
         .shelfNaming($naming)
         .confirmationDialog("Delete “\(removing?.name.value ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
             Button("Delete Shelf", role: .destructive) {

@@ -44,9 +44,32 @@ struct ReaderScreen: View {
                     page(open)
                     footer(open)
                 }
-                .overlay(alignment: .bottom) { marker(open).padding(.bottom, bottom + 12) }
+                .overlay { placed(marker(open), near: open.markRect) }
+                .overlay(alignment: .bottom) {
+                    // After a jump, the way back to where you were reading.
+                    if open.cameFrom != nil, !controls, open.markRect == nil {
+                        Button { open.goBack() } label: {
+                            Label("Back to Your Page", systemImage: "arrow.uturn.backward")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .contentShape(.capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .padding(.bottom, bottom + 6)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("reader.back.pill")
+                    }
+                }
                 .overlay(alignment: .top) {
-                    if controls { bar(open).transition(.opacity.combined(with: .offset(y: -8))) }
+                    // On a phone or iPad the panels are sheets from the reader itself, which stays while you read: from
+                    // the buttons, which go with the controls, a panel lost its source as it closed after a jump.
+                    #if os(iOS)
+                    if controls { bar(open, anchors: false).transition(.opacity.combined(with: .offset(y: -8))) }
+                    #else
+                    if controls { bar(open, anchors: true).transition(.opacity.combined(with: .offset(y: -8))) }
+                    #endif
                 }
                 .overlay(alignment: .bottom) {
                     if controls { scrubber(open).transition(.opacity.combined(with: .offset(y: 8))) }
@@ -60,7 +83,20 @@ struct ReaderScreen: View {
             }
         }
         .environment(\.colorScheme, colors.scheme)
+        // The keyboard is for a panel's search field: the page behind it stays as it is.
+        .ignoresSafeArea(.keyboard)
         .quietTint()
+        #if os(iOS)
+        .sheet(isPresented: showing(.contents)) {
+            if let open { ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents) }
+        }
+        .sheet(isPresented: showing(.search)) {
+            if let open { BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search) }
+        }
+        .sheet(isPresented: showing(.appearance)) {
+            AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance)
+        }
+        #endif
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -116,7 +152,6 @@ struct ReaderScreen: View {
                 .webViewContentBackground(.hidden)
                 // Covered, not hidden, while a chapter loads: a hidden web view doesn't lay out.
                 .overlay { colors.pageColor.opacity(reader.shown ? 0 : 1).allowsHitTesting(false) }
-                .animation(.easeOut(duration: 0.14), value: reader.shown)
                 .accessibilityIdentifier("reader.page")
         case .pdf(let reader):
             PDFPages(reader: reader, mode: typography.mode, background: colors.pageColor)
@@ -134,6 +169,22 @@ struct ReaderScreen: View {
             .padding(.horizontal, 90)
             .frame(height: top, alignment: .center)
             .opacity(controls ? 0 : 1)
+            .overlay(alignment: .topTrailing) {
+                // A bookmarked page wears a ribbon at its corner.
+                if open.bookmarked, !controls {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color(hex: accent))
+                        .padding(.trailing, 24)
+                        #if os(macOS)
+                        .padding(.top, 14)
+                        #else
+                        .padding(.top, 6)
+                        #endif
+                        .accessibilityLabel("Bookmarked")
+                        .transition(.opacity)
+                }
+            }
     }
 
     private func footer(_ open: OpenBook) -> some View {
@@ -147,12 +198,12 @@ struct ReaderScreen: View {
         .foregroundStyle(colors.inkColor.opacity(0.42))
         .frame(height: bottom)
         .padding(.horizontal, 24)
-        .opacity(controls ? 0 : 1)
+        .opacity(controls || !open.ready ? 0 : 1)
     }
 
     // MARK: Controls
 
-    private func bar(_ open: OpenBook) -> some View {
+    private func bar(_ open: OpenBook, anchors: Bool) -> some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 10) {
                 GlassCircle("chevron.left", "Library") { model.close() }
@@ -170,7 +221,7 @@ struct ReaderScreen: View {
                     .accessibilityIdentifier("reader.back")
                 }
                 Spacer(minLength: 0)
-                tools(open)
+                tools(open, anchors: anchors)
             }
         }
         .overlay {
@@ -202,18 +253,18 @@ struct ReaderScreen: View {
     }
 
     /// Contents, search, appearance and the bookmark, as one piece of glass.
-    private func tools(_ open: OpenBook) -> some View {
+    private func tools(_ open: OpenBook, anchors: Bool) -> some View {
         HStack(spacing: 0) {
             tool("list.bullet", "Contents", "reader.contents") { model.panel = .contents }
-                .popover(isPresented: showing(.contents), arrowEdge: .top) {
-                    ContentsPanel(open: open, id: id) { model.panel = nil; controls = false }.environment(model).presentation(.contents)
+                .popover(isPresented: anchors ? showing(.contents) : .constant(false), arrowEdge: .top) {
+                    ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents)
                 }
             tool("magnifyingglass", "Search", "reader.search") { model.panel = .search }
-                .popover(isPresented: showing(.search), arrowEdge: .top) {
-                    BookSearchPanel(open: open, id: id) { model.panel = nil; controls = false }.environment(model).presentation(.search)
+                .popover(isPresented: anchors ? showing(.search) : .constant(false), arrowEdge: .top) {
+                    BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search)
                 }
             tool("textformat.size", "Appearance", "reader.appearance") { model.panel = .appearance }
-                .popover(isPresented: showing(.appearance), arrowEdge: .top) {
+                .popover(isPresented: anchors ? showing(.appearance) : .constant(false), arrowEdge: .top) {
                     AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance)
                 }
             tool(open.bookmarked ? "bookmark.fill" : "bookmark", open.bookmarked ? "Remove Bookmark" : "Bookmark This Page", "reader.bookmark") {
@@ -241,6 +292,12 @@ struct ReaderScreen: View {
         .help(label)
     }
 
+    /// After a jump from a panel: the panel closes, and so do the controls, to show the page.
+    private func jumped() {
+        model.panel = nil
+        controls = false
+    }
+
     private func showing(_ which: ReaderPanel) -> Binding<Bool> {
         Binding(get: { model.panel == which }, set: { if !$0, model.panel == which { model.panel = nil } })
     }
@@ -265,7 +322,7 @@ struct ReaderScreen: View {
             }
             Slider(value: Binding(get: { at }, set: { scrub = $0 }), in: 0...1) { editing in
                 if !editing, let scrub {
-                    open.forgetReturn()
+                    open.markReturn()
                     open.go(progress: scrub)
                     self.scrub = nil
                 }
@@ -279,6 +336,25 @@ struct ReaderScreen: View {
         .frame(maxWidth: 560)
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
+    }
+
+    /// Puts the colours just under what they colour, or just over it when there's no room under it. Without a
+    /// place (a PDF's selection), they sit at the foot of the page.
+    private func placed(_ content: some View, near rect: CGRect?) -> some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let width: CGFloat = 270, height: CGFloat = 52, gap: CGFloat = 28
+            if let rect, rect != .zero {
+                // The page starts under the header; the rect is in the page's own coordinates.
+                let below = top + rect.maxY + gap
+                let above = top + rect.minY - gap - height
+                let y = below + height <= size.height - bottom ? below : max(top, above)
+                let x = min(max(rect.midX, width / 2 + 12), size.width - width / 2 - 12)
+                content.position(x: x, y: y + height / 2)
+            } else {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, bottom + 12)
+            }
+        }
     }
 
     /// The colours, when there's something to colour: a selection, or a highlight that was tapped.

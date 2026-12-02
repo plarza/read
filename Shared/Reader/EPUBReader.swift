@@ -81,6 +81,9 @@ final class EPUBReader {
     @ObservationIgnored private var lenient = false
     /// The page has said where it is since the book opened.
     @ObservationIgnored private var reported = false
+    /// Where a jump landed, and how many pages the reader has turned since.
+    @ObservationIgnored private var landed: (chapter: Int, page: Int)?
+    @ObservationIgnored private var movedOn = 0
     @ObservationIgnored private var lastTarget = Target.start
     @ObservationIgnored private let starts: [Double]
     /// `READ_TRACE=1` logs every place the page reports.
@@ -166,10 +169,21 @@ final class EPUBReader {
     func goBack() {
         guard let place = cameFrom else { return }
         cameFrom = nil
-        open(place)
+        // Within the chapter it's a move on the page, not a load.
+        if place.anchor.isEmpty { go(progress: place.progress) } else { go(anchor: place.anchor) }
     }
 
     func forgetReturn() { cameFrom = nil }
+
+    /// Remembers where the reader is before a jump (a search result, a highlight, the contents, the slider), so
+    /// they can go back. It's forgotten once they've read on a few pages from where they landed.
+    /// A link replaces it, so back goes to the link; a chain of jumps from the panels keeps the page you started on.
+    func markReturn(replacing: Bool = false) {
+        if replacing { cameFrom = nil }
+        if cameFrom == nil, !anchor.isEmpty { cameFrom = Place(anchor: anchor, progress: progress, chapter: chapterTitle) }
+        landed = nil
+        movedOn = 0
+    }
 
     /// The next or previous page; past the chapter's end, the next chapter.
     func turn(_ direction: Int) {
@@ -373,6 +387,15 @@ final class EPUBReader {
             bookmarksHere = body["bookmarks"] as? [String] ?? []
             let atEnd = body["end"] as? Bool == true && chapter == (publication.chapters.lastIndex { $0.linear } ?? publication.chapters.count - 1)
             progress = atEnd ? 1 : progress(chapter: chapter, fraction: fraction)
+            if cameFrom != nil {
+                let here = (chapter: chapter, page: pageNumber)
+                if let landed, landed != here {
+                    movedOn += 1
+                    if Self.traces { Log.note("reader: moved on from \(landed) to \(here), \(movedOn)") }
+                    if movedOn >= 3 { cameFrom = nil }
+                }
+                landed = here
+            }
             let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
             if Self.traces { Log.note("reader: page \(pageNumber + 1) of \(pageCount), \(anchor)") }
             // Opening a book never read isn't reading it: its place is kept once you move from where it opened.
@@ -417,7 +440,7 @@ final class EPUBReader {
             if url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" { openOutside(url) }
             return
         }
-        if cameFrom == nil, !anchor.isEmpty { cameFrom = Place(anchor: anchor, progress: progress) }
+        markReturn(replacing: true)
         // The page already moved itself for a link within the chapter.
         if here { return }
         guard let chapter = publication.chapter(path: path) else { return }

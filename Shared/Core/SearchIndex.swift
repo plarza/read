@@ -94,6 +94,13 @@ actor SearchIndex {
         return out
     }
 
+    /// The book has words to search: a scanned PDF has only pictures of them.
+    func hasText(_ book: String) -> Bool {
+        var found = false
+        query("SELECT 1 FROM parts WHERE book = ? LIMIT 1", [book]) { _ in found = true }
+        return found
+    }
+
     func add(book: String, parts: [(part: Int, text: String)]) {
         sqlite3_exec(db, "BEGIN", nil, nil, nil)
         query("DELETE FROM parts WHERE book = ?", [book]) { _ in }

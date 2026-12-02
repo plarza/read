@@ -126,11 +126,6 @@ struct LibraryView: View {
         .sheet(item: Binding(get: { details.flatMap { model.library.book($0) } }, set: { details = $0?.id })) { book in
             BookDetails(id: book.id).environment(model)
         }
-        .confirmationDialog("Remove “\(removing?.title.value ?? "")”?", item: $removing, titleVisibility: .visible) { book in
-            Button("Remove from Library", role: .destructive) { model.library.remove(book.id) }
-        } message: { _ in
-            Text("The book, its highlights and its bookmarks are removed from all your devices.")
-        }
         .shelfNaming($naming)
         #if DEBUG
         .task {
@@ -201,6 +196,15 @@ struct LibraryView: View {
                 }
                 Divider()
                 Button("Remove from Library", systemImage: "trash", role: .destructive) { removing = book }
+            } preview: {
+                CoverView(book: book).frame(width: 220).padding(1).environment(model)
+            }
+            // From the book itself, so it points at the book you're removing.
+            .confirmationDialog("Remove “\(book.title.value)”?", isPresented: Binding(get: { removing?.id == book.id }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible) {
+                Button("Remove from Library", role: .destructive) { model.library.remove(book.id) }
+            } message: {
+                Text("The book, its highlights and its bookmarks are removed from all your devices.")
             }
     }
 
@@ -343,7 +347,7 @@ struct BookCell: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(book.title.value), \(book.author.value)")
-        .accessibilityValue(book.finished.value ? "Finished" : book.started ? book.progress.percent : "Not started")
+        .accessibilityValue(book.finished.value ? "Finished" : book.started ? book.shownProgress : "Not started")
     }
 
     /// On the cover's corner: still to download, finished, or how far in. Nothing for a book not yet started.
@@ -357,7 +361,7 @@ struct BookCell: View {
             CoverBadge { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
         } else if book.started {
             CoverBadge {
-                Text(book.progress.percent)
+                Text(book.shownProgress)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .monospacedDigit()
             }
@@ -463,7 +467,7 @@ struct ContinueCard: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 12)
-                        Text(book.progress.percent)
+                        Text(book.shownProgress)
                             .font(.system(.footnote, design: .rounded).weight(.semibold))
                             .monospacedDigit()
                     }
@@ -532,7 +536,7 @@ struct LibrarySearch: View {
             guard !Task.isCancelled else { return }
             let found = await model.library.index.search(needle, limit: 600, perBook: Self.perBook)
             guard !Task.isCancelled else { return }
-            hits = found
+            if found != hits { hits = found }
             searched = needle
         }
     }

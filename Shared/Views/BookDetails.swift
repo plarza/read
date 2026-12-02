@@ -106,7 +106,7 @@ struct BookDetails: View {
     /// How far through, and what was marked.
     private func figures(_ book: Book) -> some View {
         HStack(spacing: 0) {
-            figure("Progress", book.finished.value ? "Done" : book.progress.percent)
+            figure("Progress", book.finished.value ? "Done" : book.shownProgress)
             Rectangle().fill(.separator).frame(width: 1, height: 30)
             figure("Highlights", book.liveHighlights.count.formatted())
             Rectangle().fill(.separator).frame(width: 1, height: 30)

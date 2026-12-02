@@ -178,3 +178,8 @@ extension Double {
     /// "24%".
     var percent: String { formatted(.percent.precision(.fractionLength(0))) }
 }
+
+extension Book {
+    /// How far through, as shown: a book you've started reads at least 1%, never 0%.
+    var shownProgress: String { finished.value ? 1.0.percent : max(progress, started ? 0.01 : 0).percent }
+}

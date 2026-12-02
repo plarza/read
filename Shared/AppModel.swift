@@ -74,15 +74,22 @@ final class AppModel {
         #endif
     }
 
+    /// Opens a book at once: no sliding up, no fading in.
     func open(_ book: Book, at arrival: Arrival? = nil) {
         self.arrival = arrival
-        reading = book.id
+        Self.instantly { reading = book.id }
     }
 
     func close() {
         panel = nil
-        reading = nil
+        Self.instantly { reading = nil }
         arrival = nil
+    }
+
+    static func instantly(_ change: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
     }
 
     /// Adds files to the library, and opens the book if it was only one.

@@ -12,7 +12,7 @@ struct ProfileView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    AccountRow().padding(.top, 8)
+                    AccountRow().padding(.top, 8).environment(\.accent, .primary)
                     footnote(status)
 
                     heading("Library")
@@ -37,7 +37,6 @@ struct ProfileView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
             }
-            .quietTint()
             .navigationTitle("Profile")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -48,6 +47,7 @@ struct ProfileView: View {
             }
             #endif
         }
+        .quietTint()
     }
 
     /// The files on this device: every book and cover.
