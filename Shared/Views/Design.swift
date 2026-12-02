@@ -114,15 +114,41 @@ struct Hairline: View {
 }
 
 extension View {
-    /// A group of rows: a quiet fill behind them, rounded.
-    func panel(padding: CGFloat = 14) -> some View {
-        self.padding(.horizontal, padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.fill.quaternary, in: .rect(cornerRadius: Design.panel))
+    /// A card: Liquid Glass on a page, a quiet fill inside a sheet (which is glass already: glass on glass muddies
+    /// both).
+    @ViewBuilder
+    func panel(padding: CGFloat = 14, glass: Bool = true) -> some View {
+        let shaped = self.padding(.horizontal, padding).frame(maxWidth: .infinity, alignment: .leading)
+        if glass {
+            shaped.glassEffect(.regular, in: .rect(cornerRadius: Design.panel))
+        } else {
+            shaped.background(.fill.quaternary, in: .rect(cornerRadius: Design.panel))
+        }
     }
 
     /// Controls in the text's colour rather than the app's.
     func quietTint() -> some View { tint(.primary) }
+}
+
+/// Nothing to show: a title, and at most a few words more. No pictures.
+struct Empty: View {
+    var title: String
+    var detail: String?
+
+    init(_ title: String, _ detail: String? = nil) {
+        self.title = title
+        self.detail = detail
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(title).font(.headline).foregroundStyle(.secondary)
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(.tertiary) }
+        }
+        .multilineTextAlignment(.center)
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 }
 
 /// A row that opens something: it darkens under the finger or pointer, edge to edge.

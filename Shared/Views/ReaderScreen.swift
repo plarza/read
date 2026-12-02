@@ -400,7 +400,7 @@ struct ReaderScreen: View {
 
     private func unopened(_ title: String, _ symbol: String, _ message: String) -> some View {
         ContentUnavailableView {
-            Label(title, systemImage: symbol)
+            Text(title)
         } description: {
             Text(message)
         } actions: {
@@ -507,9 +507,11 @@ private extension View {
             #if os(macOS)
             .frame(width: panel == .appearance ? 340 : 380, height: panel == .appearance ? nil : 540)
             #else
-            .frame(minWidth: 340, minHeight: panel == .appearance ? 0 : 480)
-            .presentationDetents(panel == .appearance ? [.height(660), .large] : [.medium, .large])
-            .presentationBackground(.regularMaterial)
+            // Top-aligned, so a short sheet shows the top of the panel, never its middle.
+            .frame(maxHeight: .infinity, alignment: .top)
+            // A sheet doesn't take the reader's tint.
+            .quietTint()
+            .presentationDetents(panel == .search ? [.large] : panel == .appearance ? [.height(720), .large] : [.medium, .large])
             .presentationDragIndicator(.visible)
             #endif
     }

@@ -76,9 +76,9 @@ struct LibraryView: View {
                 LibrarySearch(query: query)
             } else if all.isEmpty {
                 ContentUnavailableView {
-                    Label("No Books Yet", systemImage: "books.vertical")
+                    Text("No Books")
                 } description: {
-                    Text("Add EPUB or PDF files, or sign in with aza to bring the books from your other devices.")
+                    Text("Add EPUB or PDF files.")
                 } actions: {
                     Button("Add Books") { model.showImporter = true }
                         .buttonStyle(.glassProminent)
@@ -97,7 +97,7 @@ struct LibraryView: View {
                                 .padding(.horizontal, Self.gutter)
                         }
                         if shown.isEmpty {
-                            ContentUnavailableView(emptyTitle, systemImage: "book", description: Text(emptyMessage))
+                            Empty(emptyTitle, emptyMessage)
                                 .padding(.top, 60)
                         } else {
                             VStack(alignment: .leading, spacing: 14) {
@@ -164,19 +164,15 @@ struct LibraryView: View {
     private var emptyTitle: String {
         switch filter {
         case .all: "No Books"
-        case .reading: "Nothing on the Go"
+        case .reading: "Nothing in Progress"
         case .finished: "Nothing Finished Yet"
-        case .shelf: "An Empty Shelf"
+        case .shelf: "This Shelf Is Empty"
         }
     }
 
-    private var emptyMessage: String {
-        switch filter {
-        case .all: ""
-        case .reading: "Books you've started show here."
-        case .finished: "Books you've read to the end show here."
-        case .shelf: "Add books from their menus: press and hold a book, then Shelves."
-        }
+    private var emptyMessage: String? {
+        if case .shelf = filter { return "Add books from a book's menu." }
+        return nil
     }
 
     private func cell(_ book: Book) -> some View {
@@ -204,7 +200,7 @@ struct LibraryView: View {
                                 titleVisibility: .visible) {
                 Button("Remove from Library", role: .destructive) { model.library.remove(book.id) }
             } message: {
-                Text("The book, its highlights and its bookmarks are removed from all your devices.")
+                Text("It's removed from all your devices, with its highlights and bookmarks.")
             }
     }
 
@@ -303,7 +299,7 @@ struct FilterBar: View {
                 model.library.remove(shelf: shelf.id)
             }
         } message: { _ in
-            Text("Its books stay in your library.")
+            Text("The books stay in your library.")
         }
     }
 
@@ -477,7 +473,7 @@ struct ContinueCard: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(16)
-            .background(.fill.quaternary, in: .rect(cornerRadius: Design.panel + 6))
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Design.panel + 6))
             .contentShape(.rect(cornerRadius: Design.panel + 6))
         }
         .buttonStyle(PressStyle())
@@ -522,10 +518,10 @@ struct LibrarySearch: View {
                 }
             }
             if books.isEmpty, groups.isEmpty, searched == needle {
-                ContentUnavailableView.search(text: needle).listRowSeparator(.hidden)
+                Empty("No Results").listRowSeparator(.hidden)
             }
             if model.library.indexing > 0 {
-                Label("Reading \(model.library.indexing) more \(model.library.indexing == 1 ? "book" : "books") for search", systemImage: "text.magnifyingglass")
+                Text("Preparing search…")
                     .font(.footnote).foregroundStyle(.secondary).listRowSeparator(.hidden)
             }
         }

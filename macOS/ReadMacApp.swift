@@ -26,6 +26,8 @@ struct ReadMacApp: App {
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1180, height: 820)
+        // Always open the window at launch, even if it was closed last time.
+        .defaultLaunchBehavior(.presented)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Books…") { model.showImporter = true }.keyboardShortcut("o", modifiers: .command)
@@ -150,7 +152,7 @@ struct MacRootView: View {
                 model.library.remove(shelf: shelf.id)
             }
         } message: { _ in
-            Text("Its books stay in your library.")
+            Text("The books stay in your library.")
         }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.add(urls) }

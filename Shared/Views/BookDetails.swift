@@ -57,7 +57,7 @@ struct BookDetails: View {
                         dismiss()
                     }
                 } message: {
-                    Text("The book, its highlights and its bookmarks are removed from all your devices.")
+                    Text("It's removed from all your devices, with its highlights and bookmarks.")
                 }
             }
         }
@@ -75,13 +75,13 @@ struct BookDetails: View {
             Button { pickingCover = true } label: {
                 CoverView(book: book)
                     .frame(width: 132)
-                    .overlay(alignment: .bottom) {
-                        Text("Change Cover")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 9)
-                            .frame(height: 22)
-                            .glassEffect(.regular, in: .capsule)
-                            .padding(8)
+                    .overlay(alignment: .bottomTrailing) {
+                        // Off the art, on the corner: the cover is what you tap.
+                        Image(systemName: "pencil")
+                            .font(.system(size: 12, weight: .bold))
+                            .frame(width: 30, height: 30)
+                            .glassEffect(.regular, in: .circle)
+                            .offset(x: 10, y: 10)
                     }
             }
             .buttonStyle(PressStyle())

@@ -45,7 +45,7 @@ struct ContentsPanel: View {
         let current = open.currentLine
         return Group {
             if lines.isEmpty {
-                ContentUnavailableView("No Contents", systemImage: "list.bullet", description: Text("This book has no table of contents."))
+                Empty("No Contents")
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -110,7 +110,7 @@ struct ContentsPanel: View {
     private func highlights(_ list: [Highlight]) -> some View {
         Group {
             if list.isEmpty {
-                ContentUnavailableView("No Highlights", systemImage: "highlighter", description: Text("Select some text, then pick a colour."))
+                Empty("No Highlights")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -161,7 +161,7 @@ struct ContentsPanel: View {
     private func bookmarks(_ list: [Bookmark]) -> some View {
         Group {
             if list.isEmpty {
-                ContentUnavailableView("No Bookmarks", systemImage: "bookmark", description: Text("Mark a page with the bookmark button."))
+                Empty("No Bookmarks")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -261,12 +261,11 @@ struct BookSearchPanel: View {
         if hits.isEmpty {
             Group {
                 if textless {
-                    ContentUnavailableView("No Text to Search", systemImage: "doc.text.image",
-                                           description: Text("This book's pages are pictures, with no text in them."))
+                    Empty("No Text to Search", "This book is scanned pages.")
                 } else if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
-                    ContentUnavailableView.search(text: searched)
+                    Empty("No Results")
                 } else if model.library.indexing > 0 {
-                    ContentUnavailableView("Reading Your Books", systemImage: "text.magnifyingglass", description: Text("Search is ready in a moment."))
+                    Empty("Preparing Search…")
                 } else {
                     Color.clear
                 }
@@ -401,7 +400,7 @@ struct AppearancePanel: View {
         VStack(alignment: .leading, spacing: Design.section) {
             Tabs(options: [(Typography.Mode.pages, "Pages"), (.scroll, "Scroll")], selection: $typography.mode, identifier: "appearance.mode")
             if pdf {
-                Text("A PDF's pages keep their own type and colours.")
+                Text("PDFs keep their own layout.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else {
@@ -423,7 +422,7 @@ struct AppearancePanel: View {
                     Hairline()
                     switchRow("Hyphenate", $typography.hyphens, "appearance.hyphens")
                 }
-                .panel()
+                .panel(glass: false)
             }
         }
         .quietTint()

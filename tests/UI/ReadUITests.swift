@@ -242,7 +242,7 @@ final class ReadUITests: XCTestCase {
     func testTheProfileSaysHowToSyncAndTheSampleAccountSignsIn() {
         wait(app.buttons["profile"]).tap()
         wait(app.staticTexts["Not signed in"])
-        XCTAssertEqual(app.staticTexts.matching(identifier: "profile.note").firstMatch.label, "Sign in to keep your books on every device.")
+        XCTAssertEqual(app.staticTexts.matching(identifier: "profile.note").firstMatch.label, "Sign in to sync your books across devices.")
         app.buttons["profile.close"].tap()
     }
 
