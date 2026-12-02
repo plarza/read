@@ -11,6 +11,8 @@ enum OpenBook {
         var id: Int
         var title: String
         var level: Int
+        /// Where it starts, from 0 to 1 through the book.
+        var progress: Double
     }
 
     init(_ book: Book, file: URL, library: Library, typography: Typography, colors: PaperColors) throws {
@@ -39,6 +41,17 @@ enum OpenBook {
         switch self {
         case .epub(let r): r.chapterTitle
         case .pdf(let r): r.chapterTitle
+        }
+    }
+
+    /// The same, in as few words as fit beside a chapter's name.
+    var left: String {
+        switch self {
+        case .epub(let r):
+            let left = r.pagesLeft
+            return left == 0 ? "Last page" : left == 1 ? "1 page left" : "\(left) pages left"
+        case .pdf(let r):
+            return "\(r.pageIndex + 1) of \(r.pageCount)"
         }
     }
 
@@ -82,8 +95,29 @@ enum OpenBook {
 
     var contents: [Line] {
         switch self {
-        case .epub(let r): r.publication.contents.map { Line(id: $0.id, title: $0.title, level: $0.level) }
-        case .pdf(let r): r.contents.map { Line(id: $0.id, title: $0.title, level: $0.level) }
+        case .epub(let r):
+            let starts = r.publication.starts
+            return r.publication.contents.map { entry in
+                let chapter = r.publication.chapter(path: entry.path) ?? 0
+                return Line(id: entry.id, title: entry.title, level: entry.level, progress: starts.indices.contains(chapter) ? starts[chapter] : 0)
+            }
+        case .pdf(let r):
+            return r.contents.map { Line(id: $0.id, title: $0.title, level: $0.level, progress: r.pageCount > 1 ? Double($0.page) / Double(r.pageCount - 1) : 0) }
+        }
+    }
+
+    /// The chapter a highlight or bookmark is in, for grouping them.
+    func heading(for anchor: String) -> String? {
+        switch self {
+        case .epub(let r): CFI.chapter(of: anchor).flatMap { r.title(of: $0) }
+        case .pdf(let r): PDFReader.page(of: anchor).map { page in r.contents.last { $0.page <= page }?.title ?? "Page \(page + 1)" }
+        }
+    }
+
+    var title: String? {
+        switch self {
+        case .epub(let r): r.publication.title.isEmpty ? nil : r.publication.title
+        case .pdf: nil
         }
     }
 

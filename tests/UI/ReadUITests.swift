@@ -141,7 +141,7 @@ final class ReadUITests: XCTestCase {
 
         controls()
         app.buttons["reader.contents"].tap()
-        wait(app.segmentedControls["contents.tabs"]).buttons["Highlights"].tap()
+        wait(app.buttons["contents.tabs.Highlights"]).tap()
         let listed = wait(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'highlight.'")).firstMatch)
         XCTAssertFalse(listed.label.isEmpty)
         listed.tap()
@@ -153,8 +153,8 @@ final class ReadUITests: XCTestCase {
         wait(app.buttons["highlight.remove"]).tap()
         controls()
         app.buttons["reader.contents"].tap()
-        wait(app.segmentedControls["contents.tabs"]).buttons["Highlights"].tap()
-        wait(app.staticTexts["No highlights"])
+        wait(app.buttons["contents.tabs.Highlights"]).tap()
+        wait(app.staticTexts["No Highlights"])
     }
 
     func testABookmarkMarksThePageAndIsListed() {
@@ -165,7 +165,7 @@ final class ReadUITests: XCTestCase {
         mark.tap()
         XCTAssertTrue(poll { mark.value as? String == "on" }, "the page isn't bookmarked")
         app.buttons["reader.contents"].tap()
-        wait(app.segmentedControls["contents.tabs"]).buttons["Bookmarks"].tap()
+        wait(app.buttons["contents.tabs.Bookmarks"]).tap()
         wait(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'bookmark.'")).firstMatch).tap()
         controls()
         XCTAssertEqual(mark.value as? String, "on")
@@ -184,9 +184,9 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { self.left > before }, "\(left) pages left, was \(before)")
         app.buttons["paper.black"].tap()
         // A scroll: the same chapter, measured in screens, and still the same book.
-        wait(app.segmentedControls["appearance.mode"]).buttons["Scroll"].tap()
+        wait(app.buttons["appearance.mode.Scroll"]).tap()
         XCTAssertTrue(poll { self.app.staticTexts["reader.remaining"].exists }, "no reader")
-        app.segmentedControls["appearance.mode"].buttons["Pages"].tap()
+        app.buttons["appearance.mode.Pages"].tap()
         let smaller = app.buttons["appearance.smaller"]
         for _ in 0..<6 { smaller.tap() }
         app.buttons["paper.auto"].tap()

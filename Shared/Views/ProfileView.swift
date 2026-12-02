@@ -17,13 +17,16 @@ struct ProfileView: View {
 
                     heading("Library")
                     card {
-                        LabeledContent("Books", value: model.library.books.count.formatted()).frame(minHeight: 50)
-                        Divider().opacity(0.5)
-                        LabeledContent("On this device", value: Int64(size).formatted(.byteCount(style: .file))).frame(minHeight: 50)
+                        LabeledContent("Books", value: model.library.books.count.formatted()).frame(minHeight: Design.row)
+                        Hairline()
+                        LabeledContent("On This Device", value: Int64(size).formatted(.byteCount(style: .file))).frame(minHeight: Design.row)
                         if let usage = sync.usage {
-                            Divider().opacity(0.5)
-                            LabeledContent("On the Read node", value: "\(Int64(usage.used).formatted(.byteCount(style: .file))) of \(Int64(usage.quota).formatted(.byteCount(style: .file)))")
-                                .frame(minHeight: 50)
+                            Hairline()
+                            VStack(alignment: .leading, spacing: 8) {
+                                LabeledContent("In Your Account", value: "\(Int64(usage.used).formatted(.byteCount(style: .file))) of \(Int64(usage.quota).formatted(.byteCount(style: .file)))")
+                                ProgressLine(value: Double(usage.used) / Double(max(usage.quota, 1)), height: 4)
+                            }
+                            .padding(.vertical, 12)
                         }
                     }
                     footnote("Signed in, your books, where you are in each, your highlights, bookmarks and shelves are kept on every device. The books' files go to the Read node at read.aza.network; everything else is encrypted in your aza account.")
@@ -34,6 +37,7 @@ struct ProfileView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
             }
+            .quietTint()
             .navigationTitle("Profile")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -65,16 +69,14 @@ struct ProfileView: View {
 
     private func heading(_ text: String) -> some View {
         Text(text)
-            .font(.title3.weight(.bold))
+            .font(.headline)
             .padding(.leading, 4)
             .padding(.top, 20)
             .accessibilityAddTraits(.isHeader)
     }
 
     private func card(@ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) { content() }
-            .padding(.horizontal, 16)
-            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        VStack(alignment: .leading, spacing: 0) { content() }.panel(padding: 16)
     }
 
     private func footnote(_ text: String) -> some View {

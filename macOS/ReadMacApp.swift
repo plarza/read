@@ -65,12 +65,16 @@ struct MacRootView: View {
                 List(selection: Binding(get: { model.filter }, set: { model.filter = $0 ?? .all })) {
                     Section("Library") {
                         Label("All Books", systemImage: "books.vertical").tag(LibraryFilter.all)
+                            .badge(model.library.books.count)
                         Label("Reading", systemImage: "book").tag(LibraryFilter.reading)
+                            .badge(model.library.books.filter(LibraryFilter.reading.includes).count)
                         Label("Finished", systemImage: "checkmark.circle").tag(LibraryFilter.finished)
+                            .badge(model.library.books.filter(LibraryFilter.finished.includes).count)
                     }
                     Section("Shelves") {
                         ForEach(model.library.liveShelves) { shelf in
                             Label(shelf.name.value, systemImage: "square.stack").tag(LibraryFilter.shelf(shelf.id))
+                                .badge(model.library.books(on: shelf).count)
                                 .contextMenu {
                                     Button("Rename") { naming = ShelfName(shelf: shelf.id, text: shelf.name.value) }
                                     Button("Delete Shelf", role: .destructive) { removing = shelf }
@@ -101,6 +105,7 @@ struct MacRootView: View {
                     .transition(.opacity)
             }
         }
+        .quietTint()
         .animation(.snappy(duration: 0.2), value: model.reading)
         .shelfNaming($naming)
         .confirmationDialog("Delete “\(removing?.name.value ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in

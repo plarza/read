@@ -51,6 +51,7 @@ struct RootView: View {
                 }
                 .searchable(text: $model.query, isPresented: $model.searching, prompt: "Titles, authors and words inside")
         }
+        .quietTint()
         .sheet(isPresented: $model.showProfile) { ProfileView().environment(model) }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.add(urls) }

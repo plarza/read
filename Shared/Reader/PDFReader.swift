@@ -281,6 +281,8 @@ struct PDFPages {
     @MainActor
     final class Coordinator: NSObject {
         let reader: PDFReader
+        /// What the view was last set up with: setting it up again only when this changes keeps it on its page.
+        var shape: String?
         init(reader: PDFReader) { self.reader = reader }
 
         #if os(macOS)
@@ -305,6 +307,19 @@ struct PDFPages {
 
     func makeCoordinator() -> Coordinator { Coordinator(reader: reader) }
 
+    /// Sets the view up for pages or a scroll, keeping it on the page it shows. Nothing happens unless that, or
+    /// the paper, changed: SwiftUI asks again on every redraw of the reader around it.
+    @MainActor
+    private func update(_ view: PDFView, _ coordinator: Coordinator) {
+        let shape = "\(mode) \(background)"
+        guard coordinator.shape != shape else { return }
+        let first = coordinator.shape == nil
+        coordinator.shape = shape
+        let page = view.currentPage
+        configure(view)
+        if !first, let page { view.go(to: page) }
+    }
+
     @MainActor
     private func configure(_ view: PDFView) {
         view.autoScales = true
@@ -322,7 +337,7 @@ struct PDFPages {
 extension PDFPages: NSViewRepresentable {
     func makeNSView(context: Context) -> PDFView {
         let view = PDFView()
-        configure(view)
+        update(view, context.coordinator)
         reader.attach(view)
         let click = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.clicked))
         click.delaysPrimaryMouseButtonEvents = false
@@ -330,13 +345,13 @@ extension PDFPages: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: PDFView, context: Context) { configure(view) }
+    func updateNSView(_ view: PDFView, context: Context) { update(view, context.coordinator) }
 }
 #else
 extension PDFPages: UIViewRepresentable {
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
-        configure(view)
+        update(view, context.coordinator)
         reader.attach(view)
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.touched))
         tap.cancelsTouchesInView = false
@@ -345,11 +360,7 @@ extension PDFPages: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {
-        let page = view.currentPage
-        configure(view)
-        if let page { view.go(to: page) }
-    }
+    func updateUIView(_ view: PDFView, context: Context) { update(view, context.coordinator) }
 }
 
 extension PDFPages.Coordinator: UIGestureRecognizerDelegate {

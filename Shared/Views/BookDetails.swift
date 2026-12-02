@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One book's details, to read and to correct: its cover, title and author, whether it's finished, its shelves.
+/// One book's details, to read and to correct: its cover, title and author, how far through, its shelves.
 struct BookDetails: View {
     let id: Book.ID
     @Environment(AppModel.self) private var model
@@ -14,55 +14,25 @@ struct BookDetails: View {
     var body: some View {
         NavigationStack {
             if let book = model.library.book(id) {
-                Form {
-                    Section {
-                        HStack(alignment: .top, spacing: 16) {
-                            Button { pickingCover = true } label: {
-                                CoverView(book: book).frame(width: 96)
-                                    .overlay(alignment: .bottom) {
-                                        Text("Change").font(.caption2.weight(.semibold)).padding(.horizontal, 8).frame(height: 20)
-                                            .glassEffect(.regular, in: .capsule).padding(6)
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Change cover")
-                            .accessibilityIdentifier("details.cover")
-                            VStack(alignment: .leading, spacing: 10) {
-                                TextField("Title", text: $title, axis: .vertical).font(.headline).lineLimit(1...4)
-                                    .accessibilityIdentifier("details.title")
-                                TextField("Author", text: $author).foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("details.author")
-                            }
-                            .textFieldStyle(.plain)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    Section {
-                        Toggle("Finished", isOn: Binding(get: { book.finished.value }, set: { on in model.library.update(id) { $0.finished.set(on) } }))
-                            .accessibilityIdentifier("details.finished")
-                        LabeledContent("Progress", value: book.progress.formatted(.percent.precision(.fractionLength(0))))
-                    }
-                    if !model.library.liveShelves.isEmpty {
-                        Section("Shelves") {
-                            ForEach(model.library.liveShelves) { shelf in
-                                Toggle(shelf.name.value, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(id, on: shelf.id, $0) }))
-                            }
-                        }
-                    }
-                    Section {
-                        LabeledContent("Format", value: book.format == .epub ? "EPUB" : "PDF")
-                        LabeledContent("Size", value: Int64(book.size).formatted(.byteCount(style: .file)))
-                        LabeledContent("Added", value: book.added.formatted(date: .abbreviated, time: .omitted))
-                        LabeledContent("Highlights", value: book.liveHighlights.count.formatted())
-                        LabeledContent("Bookmarks", value: book.liveBookmarks.count.formatted())
-                    }
-                    Section {
+                ScrollView {
+                    VStack(spacing: Design.section) {
+                        hero(book)
+                        figures(book)
+                        if !model.library.liveShelves.isEmpty { shelves(book) }
+                        facts(book)
                         Button("Remove from Library", role: .destructive) { confirmRemove = true }
+                            .font(.body.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: Design.row)
+                            .panel()
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.red)
                             .accessibilityIdentifier("details.remove")
                     }
+                    .padding(.horizontal, Design.margin)
+                    .padding(.bottom, Design.margin)
                 }
-                .formStyle(.grouped)
-                .navigationTitle("Details")
+                .quietTint()
+                .navigationTitle("")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
@@ -92,9 +62,112 @@ struct BookDetails: View {
             }
         }
         #if os(macOS)
-        .frame(width: 460, height: 560)
+        .frame(width: 440, height: 640)
+        #else
+        .presentationDragIndicator(.visible)
         #endif
         .onDisappear { save() }
+    }
+
+    /// The cover, large, with the title and author under it, both editable in place.
+    private func hero(_ book: Book) -> some View {
+        VStack(spacing: 16) {
+            Button { pickingCover = true } label: {
+                CoverView(book: book)
+                    .frame(width: 132)
+                    .overlay(alignment: .bottom) {
+                        Text("Change Cover")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 9)
+                            .frame(height: 22)
+                            .glassEffect(.regular, in: .capsule)
+                            .padding(8)
+                    }
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Change cover")
+            .accessibilityIdentifier("details.cover")
+            VStack(spacing: 4) {
+                TextField("Title", text: $title, axis: .vertical)
+                    .font(.system(.title3, design: .serif).weight(.semibold))
+                    .lineLimit(1...4)
+                    .accessibilityIdentifier("details.title")
+                TextField("Author", text: $author)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("details.author")
+            }
+            .multilineTextAlignment(.center)
+            .textFieldStyle(.plain)
+        }
+        .padding(.top, 12)
+    }
+
+    /// How far through, and what was marked.
+    private func figures(_ book: Book) -> some View {
+        HStack(spacing: 0) {
+            figure("Progress", book.finished.value ? "Done" : book.progress.percent)
+            Rectangle().fill(.separator).frame(width: 1, height: 30)
+            figure("Highlights", book.liveHighlights.count.formatted())
+            Rectangle().fill(.separator).frame(width: 1, height: 30)
+            figure("Bookmarks", book.liveBookmarks.count.formatted())
+        }
+        .padding(.vertical, 12)
+        .panel(padding: 0)
+    }
+
+    private func figure(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func shelves(_ book: Book) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionTitle("Shelves").padding(.leading, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(model.library.liveShelves.enumerated()), id: \.element.id) { k, shelf in
+                    if k > 0 { Hairline() }
+                    Toggle(shelf.name.value, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(id, on: shelf.id, $0) }))
+                        .toggleStyle(.switch)
+                        .frame(minHeight: Design.row)
+                }
+            }
+            .panel()
+        }
+    }
+
+    /// Finished, and what the file is.
+    private func facts(_ book: Book) -> some View {
+        VStack(spacing: 0) {
+            Toggle("Finished", isOn: Binding(get: { book.finished.value }, set: { on in model.library.update(id) { $0.finished.set(on) } }))
+                .toggleStyle(.switch)
+                .frame(minHeight: Design.row)
+                .accessibilityIdentifier("details.finished")
+            Hairline()
+            fact("Format", book.format == .epub ? "EPUB" : "PDF")
+            Hairline()
+            fact("Size", Int64(book.size).formatted(.byteCount(style: .file)))
+            Hairline()
+            fact("Added", book.added.formatted(date: .abbreviated, time: .omitted))
+            if book.started {
+                Hairline()
+                fact("Last Read", book.lastRead.formatted(.relative(presentation: .named)))
+            }
+        }
+        .panel()
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .frame(minHeight: Design.row)
     }
 
     private func save() {

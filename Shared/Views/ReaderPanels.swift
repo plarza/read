@@ -1,3 +1,4 @@
+import AzaUI
 import SwiftUI
 
 /// The book's contents, and what the reader marked in it: highlights and bookmarks.
@@ -6,7 +7,15 @@ struct ContentsPanel: View {
     let id: Book.ID
     let done: () -> Void
     @Environment(AppModel.self) private var model
+    @AppStorage(Accent.key) private var accent = AppModel.accent
     @State private var tab = Tab.contents
+
+    /// Clear of the sheet's grab handle on a phone.
+    #if os(iOS)
+    static let top: CGFloat = 26
+    #else
+    static let top: CGFloat = 16
+    #endif
 
     enum Tab: String, CaseIterable, Identifiable {
         case contents = "Contents", highlights = "Highlights", bookmarks = "Bookmarks"
@@ -16,13 +25,11 @@ struct ContentsPanel: View {
     var body: some View {
         let book = model.library.book(id)
         VStack(spacing: 0) {
-            Picker("Show", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding()
-            .accessibilityIdentifier("contents.tabs")
+            Tabs(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab, identifier: "contents.tabs")
+                .padding(.horizontal, 16)
+                .padding(.top, Self.top)
+                .padding(.bottom, 10)
+            Hairline()
             switch tab {
             case .contents: contents
             case .highlights: highlights(book?.liveHighlights ?? [])
@@ -31,101 +38,186 @@ struct ContentsPanel: View {
         }
     }
 
+    // MARK: Contents
+
     private var contents: some View {
         let lines = open.contents
         let current = open.currentLine
         return Group {
             if lines.isEmpty {
-                ContentUnavailableView("No contents", systemImage: "list.bullet", description: Text("This book has no table of contents."))
+                ContentUnavailableView("No Contents", systemImage: "list.bullet", description: Text("This book has no table of contents."))
             } else {
                 ScrollViewReader { proxy in
-                    List(lines) { line in
-                        Button {
-                            open.forgetReturn()
-                            open.go(line: line.id)
-                            done()
-                        } label: {
-                            Text(line.title)
-                                .font(line.level == 0 ? .body : .callout)
-                                .fontWeight(line.id == current ? .semibold : .regular)
-                                .foregroundStyle(line.id == current ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                                .padding(.leading, CGFloat(min(line.level, 4)) * 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(.rect)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(lines) { line in
+                                contentsRow(line, current: line.id == current)
+                                    .id(line.id)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .id(line.id)
-                        .accessibilityIdentifier("contents.line.\(line.id)")
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 8)
                     }
-                    .listStyle(.plain)
+                    .scrollIndicators(.never)
                     .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
                 }
             }
         }
     }
 
+    private func contentsRow(_ line: OpenBook.Line, current: Bool) -> some View {
+        Button {
+            open.forgetReturn()
+            open.go(line: line.id)
+            done()
+        } label: {
+            HStack(spacing: 10) {
+                // The chapter you're in is marked, not painted.
+                Circle().fill(current ? Color(hex: accent) : .clear).frame(width: 6, height: 6)
+                Text(line.title)
+                    .font(line.level == 0 ? .body : .callout)
+                    .fontWeight(current ? .semibold : line.level == 0 ? .regular : .regular)
+                    .foregroundStyle(line.level == 0 || current ? .primary : .secondary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.leading, CGFloat(min(line.level, 3)) * 14)
+                Spacer(minLength: 12)
+                Text(line.progress.percent)
+                    .font(.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: Design.row)
+        }
+        .buttonStyle(RowStyle())
+        .accessibilityIdentifier("contents.line.\(line.id)")
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    // MARK: Highlights and bookmarks
+
+    /// Marks grouped under the chapter they're in, in reading order.
+    private func grouped<Mark: Identifiable>(_ marks: [Mark], anchor: (Mark) -> String) -> [(title: String, marks: [Mark])] {
+        var out: [(title: String, marks: [Mark])] = []
+        for mark in marks {
+            let title = open.heading(for: anchor(mark)) ?? ""
+            if out.last?.title == title { out[out.count - 1].marks.append(mark) } else { out.append((title, [mark])) }
+        }
+        return out
+    }
+
     private func highlights(_ list: [Highlight]) -> some View {
         Group {
             if list.isEmpty {
-                ContentUnavailableView("No highlights", systemImage: "highlighter", description: Text("Select some text and pick a colour."))
+                ContentUnavailableView("No Highlights", systemImage: "highlighter", description: Text("Select some text, then pick a colour."))
             } else {
-                List(list) { highlight in
-                    Button {
-                        open.forgetReturn()
-                        open.go(anchor: highlight.anchor)
-                        done()
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            RoundedRectangle(cornerRadius: 2).fill(highlight.tint.color).frame(width: 4)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(highlight.text).font(.callout).lineLimit(5).multilineTextAlignment(.leading)
-                                Text(highlight.progress.formatted(.percent.precision(.fractionLength(0))))
-                                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                        ForEach(Array(grouped(list, anchor: \.anchor).enumerated()), id: \.offset) { _, group in
+                            Section {
+                                ForEach(group.marks) { highlight in highlightRow(highlight) }
+                            } header: {
+                                groupHeader(group.title)
                             }
-                            Spacer(minLength: 0)
                         }
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    .swipeActions { Button("Remove", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
-                    .contextMenu { Button("Remove Highlight", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
-                    .accessibilityIdentifier("highlight.\(highlight.id.prefix(8))")
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
                 }
-                .listStyle(.plain)
             }
         }
+    }
+
+    private func highlightRow(_ highlight: Highlight) -> some View {
+        Button {
+            open.forgetReturn()
+            open.go(anchor: highlight.anchor)
+            done()
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 1.5).fill(highlight.tint.color).frame(width: 3)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(highlight.text)
+                        .font(.system(.callout, design: .serif))
+                        .foregroundStyle(.primary)
+                        .lineLimit(6)
+                        .multilineTextAlignment(.leading)
+                    Text("\(highlight.progress.percent) · \(highlight.made.formatted(.dateTime.day().month(.abbreviated).year()))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
+        }
+        .buttonStyle(RowStyle())
+        .contextMenu { Button("Remove Highlight", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
+        .accessibilityIdentifier("highlight.\(highlight.id.prefix(8))")
     }
 
     private func bookmarks(_ list: [Bookmark]) -> some View {
         Group {
             if list.isEmpty {
-                ContentUnavailableView("No bookmarks", systemImage: "bookmark", description: Text("Mark a page with the bookmark button."))
+                ContentUnavailableView("No Bookmarks", systemImage: "bookmark", description: Text("Mark a page with the bookmark button."))
             } else {
-                List(list) { mark in
-                    Button {
-                        open.forgetReturn()
-                        open.go(anchor: mark.anchor)
-                        done()
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "bookmark.fill").foregroundStyle(.tint).font(.callout)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(mark.text.isEmpty ? "Bookmark" : mark.text).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
-                                Text(mark.progress.formatted(.percent.precision(.fractionLength(0))))
-                                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                        ForEach(Array(grouped(list, anchor: \.anchor).enumerated()), id: \.offset) { _, group in
+                            Section {
+                                ForEach(group.marks) { mark in bookmarkRow(mark) }
+                            } header: {
+                                groupHeader(group.title)
                             }
-                            Spacer(minLength: 0)
                         }
-                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    .swipeActions { Button("Remove", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
-                    .contextMenu { Button("Remove Bookmark", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
-                    .accessibilityIdentifier("bookmark.\(mark.id.prefix(8))")
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
                 }
-                .listStyle(.plain)
             }
         }
+    }
+
+    private func bookmarkRow(_ mark: Bookmark) -> some View {
+        Button {
+            open.forgetReturn()
+            open.go(anchor: mark.anchor)
+            done()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color(hex: accent))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(mark.text.isEmpty ? "Bookmark" : mark.text)
+                        .font(.system(.callout, design: .serif))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text("\(mark.progress.percent) · \(mark.made.formatted(.dateTime.day().month(.abbreviated).year()))")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
+        }
+        .buttonStyle(RowStyle())
+        .contextMenu { Button("Remove Bookmark", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
+        .accessibilityIdentifier("bookmark.\(mark.id.prefix(8))")
+    }
+
+    private func groupHeader(_ title: String) -> some View {
+        Text(title.isEmpty ? " " : title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .background(.bar)
     }
 }
 
@@ -137,68 +229,85 @@ struct BookSearchPanel: View {
     @Environment(AppModel.self) private var model
     @State private var text = ""
     @State private var hits: [SearchHit] = []
-    @State private var searched = false
+    @State private var searched = ""
     @FocusState private var typing: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search this book", text: $text)
-                    .textFieldStyle(.plain)
-                    .focused($typing)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.search)
-                    #endif
-                    .accessibilityIdentifier("search.field")
-                if !text.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill") { text = "" }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            SearchField(text: $text, prompt: "Search this book", typing: $typing)
+                .padding(.horizontal, 16)
+                .padding(.top, ContentsPanel.top)
+                .padding(.bottom, 12)
+            Hairline()
+            results
+        }
+        .onAppear { typing = true }
+        .task(id: "\(text) \(model.library.indexing)") {
+            // While typing, only once it pauses.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            let found = await model.library.index.search(text, book: id)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.15)) {
+                hits = found
+                searched = text
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var results: some View {
+        if hits.isEmpty {
+            Group {
+                if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
+                    ContentUnavailableView.search(text: searched)
+                } else if model.library.indexing > 0 {
+                    ContentUnavailableView("Reading Your Books", systemImage: "text.magnifyingglass", description: Text("Search is ready in a moment."))
+                } else {
+                    Color.clear
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(height: 40)
-            .background(.quaternary, in: .capsule)
-            .padding()
-            if hits.isEmpty {
-                if searched, !SearchQuery(text).isEmpty {
-                    ContentUnavailableView.search(text: text)
-                } else if model.library.indexing > 0 {
-                    ContentUnavailableView("Reading your books", systemImage: "text.magnifyingglass", description: Text("Search is ready in a moment."))
-                } else {
-                    Spacer()
-                }
-            } else {
-                List {
+            .frame(maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    Text(hits.count == 1 ? "1 match" : "\(hits.count) matches")
+                        .font(.footnote)
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 10)
                     ForEach(groups, id: \.part) { group in
-                        Section(heading(group.part)) {
+                        Section {
                             ForEach(group.hits) { hit in
                                 Button {
                                     open.forgetReturn()
                                     open.go(to: hit, query: SearchQuery(text))
                                     done()
                                 } label: {
-                                    Snippet(hit: hit).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                                    Snippet(hit: hit)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 9)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(RowStyle())
                                 .accessibilityIdentifier("search.hit")
                             }
+                        } header: {
+                            Text(heading(group.part))
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 14)
+                                .padding(.bottom, 2)
+                                .background(.bar)
                         }
                     }
                 }
-                .listStyle(.plain)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
             }
-        }
-        .onAppear { typing = true }
-        .task(id: "\(text) \(model.library.indexing)") {
-            // While typing, only once it pauses.
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled else { return }
-            let found = await model.library.index.search(text, book: id)
-            guard !Task.isCancelled else { return }
-            hits = found
-            searched = true
         }
     }
 
@@ -218,19 +327,57 @@ struct BookSearchPanel: View {
     }
 }
 
-/// A search result's words, the match in bold.
+/// A search field: a quiet capsule with the glass's symbol and a way to clear it.
+struct SearchField: View {
+    @Binding var text: String
+    var prompt: String
+    var typing: FocusState<Bool>.Binding
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.subheadline.weight(.medium))
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .focused(typing)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                #endif
+                .accessibilityIdentifier("search.field")
+            if !text.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { text = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: Tabs<Int>.height + 2)
+        .background(.fill.tertiary, in: .capsule)
+    }
+}
+
+/// A search result's words, the match marked as a highlighter would.
 struct Snippet: View {
     let hit: SearchHit
 
     var body: some View {
-        (Text(hit.before).foregroundStyle(.secondary) + Text(hit.match).fontWeight(.semibold) + Text(hit.after).foregroundStyle(.secondary))
-            .font(.callout)
+        var match = AttributedString(hit.match)
+        match.backgroundColor = Color.yellow.opacity(0.35)
+        match.foregroundColor = .primary
+        var before = AttributedString(hit.before)
+        before.foregroundColor = .secondary
+        var after = AttributedString(hit.after)
+        after.foregroundColor = .secondary
+        return Text(before + match + after)
+            .font(.system(.callout, design: .serif))
             .lineLimit(3)
             .multilineTextAlignment(.leading)
     }
 }
 
-/// How the book is set: size, paper, typeface, pages or a scroll, and spacing.
+/// How the book is set: pages or a scroll, size, paper, typeface, spacing, margins.
 struct AppearancePanel: View {
     @Binding var typography: Typography
     /// A PDF's pages are its own; only pages or a scroll applies.
@@ -238,77 +385,190 @@ struct AppearancePanel: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Picker("Layout", selection: $typography.mode) {
-                Text("Pages").tag(Typography.Mode.pages)
-                Text("Scroll").tag(Typography.Mode.scroll)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .accessibilityIdentifier("appearance.mode")
-            if pdf {
-                Text("A PDF's pages keep their own type and colours.").font(.footnote).foregroundStyle(.secondary)
-            } else {
-                HStack(spacing: 12) {
-                    step("textformat.size.smaller", "Smaller text", "appearance.smaller") { typography.size = max(Typography.sizes.lowerBound, typography.size - 1) }
-                    Text("\(Int(typography.size))").font(.body.weight(.medium)).monospacedDigit().frame(width: 34)
-                        .accessibilityIdentifier("appearance.size")
-                    step("textformat.size.larger", "Larger text", "appearance.larger") { typography.size = min(Typography.sizes.upperBound, typography.size + 1) }
-                    Spacer()
-                    Picker("Typeface", selection: $typography.face) {
-                        ForEach(Face.allCases) { Text($0.name).tag($0) }
-                    }
-                    .labelsHidden()
-                    .accessibilityIdentifier("appearance.face")
-                }
-                HStack(spacing: 14) {
-                    ForEach(Paper.allCases) { paper in
-                        let colors = paper.colors(dark: scheme == .dark)
-                        Button { typography.paper = paper } label: {
-                            VStack(spacing: 6) {
-                                ZStack {
-                                    if paper == .auto {
-                                        Circle().fill(PaperColors.white.pageColor)
-                                        Circle().trim(from: 0, to: 0.5).fill(PaperColors.black.pageColor).rotationEffect(.degrees(-45))
-                                    } else {
-                                        Circle().fill(colors.pageColor)
-                                    }
-                                }
-                                .frame(width: 38, height: 38)
-                                .overlay { Circle().strokeBorder(.secondary.opacity(0.4), lineWidth: 1) }
-                                .overlay { if typography.paper == paper { Circle().strokeBorder(.tint, lineWidth: 2.5).padding(-4) } }
-                                Text(paper.name).font(.caption2).foregroundStyle(typography.paper == paper ? .primary : .secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("paper.\(paper.rawValue)")
-                    }
-                }
-                slider("Line spacing", "appearance.leading", $typography.leading, 1.1...2.0, 0.05)
-                slider("Margins", "appearance.margin", $typography.margin, 8...140, 2)
-                Toggle("Justify text", isOn: $typography.justify)
-                Toggle("Hyphenate", isOn: $typography.hyphens)
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #if os(iOS)
+        ScrollView { content }.scrollBounceBehavior(.basedOnSize)
+        #else
+        content
+        #endif
     }
 
-    private func step(_ symbol: String, _ label: String, _ identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).frame(width: 46, height: 36)
+    private var content: some View {
+        VStack(alignment: .leading, spacing: Design.section) {
+            Tabs(options: [(Typography.Mode.pages, "Pages"), (.scroll, "Scroll")], selection: $typography.mode, identifier: "appearance.mode")
+            if pdf {
+                Text("A PDF's pages keep their own type and colours.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                size
+                papers
+                faces
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle("Line Spacing")
+                    Tabs(options: Self.leadings.map { ($0.value, $0.name) }, selection: nearest($typography.leading, Self.leadings.map(\.value)),
+                         identifier: "appearance.leading")
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionTitle("Margins")
+                    Tabs(options: Self.margins.map { ($0.value, $0.name) }, selection: nearest($typography.margin, Self.margins.map(\.value)),
+                         identifier: "appearance.margin")
+                }
+                VStack(spacing: 0) {
+                    switchRow("Justify Text", $typography.justify, "appearance.justify")
+                    Hairline()
+                    switchRow("Hyphenate", $typography.hyphens, "appearance.hyphens")
+                }
+                .panel()
+            }
         }
-        .buttonStyle(.plain)
-        .background(.quaternary, in: .capsule)
+        .quietTint()
+        .padding(Design.margin)
+        #if os(iOS)
+        .padding(.top, 8)
+        #endif
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private func switchRow(_ title: String, _ on: Binding<Bool>, _ identifier: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
+            Toggle(title, isOn: on)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                #if os(macOS)
+                .controlSize(.small)
+                #endif
+                .accessibilityIdentifier(identifier)
+        }
+        .frame(minHeight: Design.row)
+    }
+
+    // MARK: Size
+
+    private var size: some View {
+        HStack(spacing: 0) {
+            step("Smaller text", "appearance.smaller", font: .system(size: 14, weight: .medium, design: .serif)) {
+                typography.size = max(Typography.sizes.lowerBound, typography.size - 1)
+            }
+            Rectangle().fill(.separator).frame(width: 1, height: 18)
+            Text("\(Int(typography.size))")
+                .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .frame(width: 44)
+                .accessibilityIdentifier("appearance.size")
+            Rectangle().fill(.separator).frame(width: 1, height: 18)
+            step("Larger text", "appearance.larger", font: .system(size: 21, weight: .medium, design: .serif)) {
+                typography.size = min(Typography.sizes.upperBound, typography.size + 1)
+            }
+        }
+        .frame(height: Tabs<Int>.height + 4)
+        .background(.fill.tertiary, in: .capsule)
+        .animation(.snappy(duration: 0.2), value: typography.size)
+    }
+
+    private func step(_ label: String, _ identifier: String, font: Font, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("A").font(font).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+        }
+        .buttonStyle(PressStyle())
+        .buttonRepeatBehavior(.enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
     }
 
-    private func slider(_ label: String, _ identifier: String, _ value: Binding<Double>, _ range: ClosedRange<Double>, _ step: Double) -> some View {
-        HStack {
-            Text(label).frame(width: 96, alignment: .leading)
-            Slider(value: value, in: range, step: step).accessibilityIdentifier(identifier)
+    // MARK: Paper
+
+    private var papers: some View {
+        HStack(spacing: 10) {
+            ForEach(Paper.allCases) { paper in
+                let chosen = typography.paper == paper
+                Button { withAnimation(Design.spring) { typography.paper = paper } } label: {
+                    VStack(spacing: 6) {
+                        swatch(paper)
+                            .frame(height: 46)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.separator), lineWidth: chosen ? 2 : 1)
+                            }
+                        Text(paper.name)
+                            .font(.caption2.weight(chosen ? .semibold : .regular))
+                            .foregroundStyle(chosen ? .primary : .secondary)
+                    }
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityIdentifier("paper.\(paper.rawValue)")
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
         }
+    }
+
+    /// The paper with "Aa" in its ink; Auto is day and night side by side.
+    @ViewBuilder
+    private func swatch(_ paper: Paper) -> some View {
+        if paper == .auto {
+            HStack(spacing: 0) {
+                letters(.white)
+                letters(.black)
+            }
+            .clipShape(.rect(cornerRadius: 10))
+        } else {
+            letters(paper.colors(dark: scheme == .dark)).clipShape(.rect(cornerRadius: 10))
+        }
+    }
+
+    private func letters(_ colors: PaperColors) -> some View {
+        colors.pageColor.overlay {
+            Text("Aa").font(.system(size: 15, weight: .medium, design: .serif)).foregroundStyle(colors.inkColor)
+        }
+    }
+
+    // MARK: Typeface
+
+    private var faces: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle("Typeface")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(Face.allCases) { face in
+                    let chosen = typography.face == face
+                    Button { typography.face = face } label: {
+                        VStack(spacing: 2) {
+                            Text("Aa").font(face.font(size: 22)).frame(height: 30)
+                            Text(face.name).font(.caption2).lineLimit(1).minimumScaleFactor(0.8).frame(height: 14)
+                                .foregroundStyle(chosen ? .primary : .secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 62)
+                        .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.clear), lineWidth: 2)
+                        }
+                        .contentShape(.rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(face.name)
+                    .accessibilityIdentifier("face.\(face.rawValue)")
+                    .accessibilityAddTraits(chosen ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    // MARK: Spacing
+
+    static let leadings: [(value: Double, name: String)] = [(1.3, "Tight"), (1.5, "Normal"), (1.75, "Loose")]
+
+    #if os(macOS)
+    static let margins: [(value: Double, name: String)] = [(32, "Narrow"), (64, "Normal"), (120, "Wide")]
+    #else
+    static let margins: [(value: Double, name: String)] = [(14, "Narrow"), (26, "Normal"), (44, "Wide")]
+    #endif
+
+    /// A stored number shown as the nearest of a few choices.
+    private func nearest(_ value: Binding<Double>, _ choices: [Double]) -> Binding<Double> {
+        Binding(get: { choices.min { abs($0 - value.wrappedValue) < abs($1 - value.wrappedValue) } ?? value.wrappedValue },
+                set: { value.wrappedValue = $0 })
     }
 }

@@ -33,12 +33,17 @@
   viewport.setAttribute('name', 'viewport');
   viewport.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
 
+  // A page is the window's width, split into one or two columns. A column is never wider than a comfortable line
+  // (about 70 characters); what's left over goes to the margins, so a wide window centres the text.
   function geometry() {
     const W = window.innerWidth, H = window.innerHeight;
     const m = Math.round(Math.min(settings.margin, W * 0.2));
-    const columns = settings.mode === 'pages' && W >= 880 ? 2 : 1;
-    const gap = m * 2;
-    return { W, H, m, gap, columns, column: Math.floor((W - columns * gap) / columns) };
+    const measure = Math.round(settings.size * 34);
+    const columns = settings.mode === 'pages' && W >= Math.max(880, measure * 1.6) ? 2 : 1;
+    const column = Math.min(Math.floor((W - columns * m * 2) / columns), measure);
+    // Each page is exactly W: its columns, and one gap per column split either side.
+    const gap = Math.floor(W / columns - column);
+    return { W, H, m, gap, columns, column };
   }
 
   function css() {
@@ -54,10 +59,14 @@
       body { background: transparent !important; font-size: 100% !important; line-height: ${settings.leading} !important;
         ${settings.justify ? 'text-align: justify !important;' : ''}
         -webkit-hyphens: ${settings.hyphens ? 'auto' : 'manual'} !important; hyphens: ${settings.hyphens ? 'auto' : 'manual'} !important;
-        text-wrap: pretty; overflow-wrap: break-word; widows: 2; orphans: 2; margin: 0 !important;
+        text-wrap: ${settings.justify ? 'wrap' : 'pretty'}; overflow-wrap: break-word; widows: 2; orphans: 2; margin: 0 !important;
+        hyphenate-limit-chars: 6 3 2; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 2;
         -webkit-touch-callout: none; text-rendering: optimizeLegibility; font-optical-sizing: auto;
         hanging-punctuation: first allow-end last; }
       body *:not(a):not(a *) { color: inherit !important; }
+      /* A book's own "hyphens: none" on its paragraphs would leave justified lines full of holes. */
+      body *:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6):not(pre):not(code) {
+        -webkit-hyphens: inherit !important; hyphens: inherit !important; }
       body * { background-color: transparent !important; border-color: currentColor !important; }
       p, li, blockquote, dd { line-height: inherit !important; ${settings.justify ? 'text-align: inherit;' : ''} }
       h1, h2, h3, h4, h5, h6 { text-wrap: balance; -webkit-hyphens: manual !important; hyphens: manual !important;
@@ -698,6 +707,11 @@
     setHighlights(config.highlights);
     setBookmarks(config.bookmarks);
     go(config.target, false);
+    if (config.trace) {
+      const p = document.querySelector('p');
+      const cs = p && getComputedStyle(p);
+      post('error', { message: `type lang=${root().getAttribute('lang')}/${root().getAttribute('xml:lang')}/${p && p.closest('[lang]') && p.closest('[lang]').getAttribute('lang')} hyphens=${cs && cs.webkitHyphens}/${cs && cs.hyphens} align=${cs && cs.textAlign} wrap=${cs && cs.textWrap} locale=${cs && cs.webkitLocale}` });
+    }
     if (config.trace) post('error', { message: `start ${window.innerWidth}x${window.innerHeight} target ${JSON.stringify(config.target)} page ${currentPage()} of ${pages} left ${scroller().scrollLeft}` });
     root().classList.remove('read-loading');
     ready = true;
