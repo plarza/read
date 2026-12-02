@@ -111,9 +111,10 @@ final class PDFReader {
     private func moved() {
         guard let view, let page = view.currentPage else { return }
         let index = document.index(for: page)
-        guard index != pageIndex || library.book(id)?.place.value == nil else { return }
+        // Opening a PDF never read isn't reading it: only moving off its page keeps a place.
+        guard index != pageIndex else { return }
         pageIndex = index
-        let place = Place(anchor: "page:\(index)", progress: progress)
+        let place = Place(anchor: "page:\(index)", progress: progress, chapter: chapterTitle)
         let last = index >= pageCount - 1
         library.update(id) { book in
             book.place.set(place)

@@ -93,7 +93,7 @@ struct LibraryView: View {
                         #endif
                         if filter == .all, let current = continuing {
                             ContinueCard(book: current) { model.open(current) }
-                                .frame(maxWidth: 560, alignment: .leading)
+                                .frame(maxWidth: 520, alignment: .leading)
                                 .padding(.horizontal, Self.gutter)
                         }
                         if shown.isEmpty {
@@ -213,6 +213,7 @@ struct LibraryView: View {
             }
             .pickerStyle(.inline)
         }
+        .menuIndicator(.hidden)
         .accessibilityIdentifier("library.sort")
         Button("Add Books", systemImage: "plus") { model.showImporter = true }
             .accessibilityIdentifier("library.add")
@@ -316,7 +317,7 @@ struct FilterBar: View {
     }
 }
 
-/// A book in the grid: its cover, its title and author, and how far through it is.
+/// A book in the grid: its cover, marked with how far through it is, then its title and author.
 struct BookCell: View {
     let book: Book
     @Environment(AppModel.self) private var model
@@ -324,7 +325,7 @@ struct BookCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             CoverView(book: book)
-                .overlay(alignment: .bottomTrailing) { badge }
+                .overlay(alignment: .bottomTrailing) { badge.padding(6) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title.value)
                     .font(.footnote.weight(.semibold))
@@ -336,7 +337,6 @@ struct BookCell: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                status.padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -346,42 +346,34 @@ struct BookCell: View {
         .accessibilityValue(book.finished.value ? "Finished" : book.started ? book.progress.percent : "Not started")
     }
 
-    /// Finished, how far in, or nothing for a book not yet opened.
-    @ViewBuilder
-    private var status: some View {
-        if book.finished.value {
-            Label("Finished", systemImage: "checkmark")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .labelStyle(Tight())
-        } else if book.started {
-            HStack(spacing: 6) {
-                ProgressLine(value: book.progress, height: 3).frame(maxWidth: 56)
-                Text(book.progress.percent)
-                    .font(.caption2.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
+    /// On the cover's corner: still to download, finished, or how far in. Nothing for a book not yet started.
     @ViewBuilder
     private var badge: some View {
         let _ = model.library.arrivals
         if model.library.file(book) == nil {
-            Image(systemName: "icloud.and.arrow.down")
-                .font(.caption2.weight(.bold))
-                .frame(width: 24, height: 24)
-                .glassEffect(.regular, in: .circle)
-                .padding(6)
+            CoverBadge { Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold)) }
                 .accessibilityLabel("Downloading")
+        } else if book.finished.value {
+            CoverBadge { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+        } else if book.started {
+            CoverBadge {
+                Text(book.progress.percent)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
         }
     }
+}
 
-    private struct Tight: LabelStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            HStack(spacing: 3) { configuration.icon; configuration.title }
-        }
+/// A small mark on a cover's corner, in glass so it reads on any cover.
+struct CoverBadge<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(.horizontal, 7)
+            .frame(minWidth: 22, minHeight: 22)
+            .glassEffect(.regular, in: .capsule)
     }
 }
 
@@ -439,44 +431,50 @@ struct CoverView: View {
     }
 }
 
-/// The book to pick up again, above the shelves.
+/// The book to pick up again, above the shelves: its cover, where you are in it, and how far through.
 struct ContinueCard: View {
     let book: Book
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 16) {
-                CoverView(book: book).frame(width: 64)
-                VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 18) {
+                CoverView(book: book).frame(width: 78)
+                VStack(alignment: .leading, spacing: 0) {
                     Text("Continue Reading")
-                        .font(.caption.weight(.semibold))
+                        .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
-                        .textCase(.uppercase)
-                        .kerning(0.4)
                     Text(book.title.value)
-                        .font(.system(.headline, design: .serif))
+                        .font(.system(.title3, design: .serif).weight(.semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .padding(.top, 4)
                     if !book.author.value.isEmpty {
-                        Text(book.author.value).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    HStack(spacing: 8) {
-                        ProgressLine(value: book.progress, height: 4).frame(maxWidth: 140)
-                        Text("\(book.progress.percent) · \(book.lastRead.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))")
-                            .font(.caption)
-                            .monospacedDigit()
+                        Text(book.author.value)
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .padding(.top, 2)
                     }
-                    .padding(.top, 6)
+                    Spacer(minLength: 12)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(book.place.value?.chapter ?? "Read \(book.lastRead.formatted(.relative(presentation: .named)))")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                        Text(book.progress.percent)
+                            .font(.system(.footnote, design: .rounded).weight(.semibold))
+                            .monospacedDigit()
+                    }
+                    ProgressLine(value: book.progress, height: 4).padding(.top, 6)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(14)
-            .background(.fill.quaternary, in: .rect(cornerRadius: Design.panel + 4))
-            .contentShape(.rect(cornerRadius: Design.panel + 4))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .background(.fill.quaternary, in: .rect(cornerRadius: Design.panel + 6))
+            .contentShape(.rect(cornerRadius: Design.panel + 6))
         }
         .buttonStyle(PressStyle())
         .accessibilityIdentifier("library.continue")

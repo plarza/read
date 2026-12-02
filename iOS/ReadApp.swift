@@ -23,7 +23,10 @@ struct ReadApp: App {
                         AccountSync.shared.start()
                         AccountSync.shared.run()
                     }
-                    if phase == .active { Task { await model.library.reindex() } }
+                    if phase == .active {
+                        ReaderPage.warm()
+                        Task { await model.library.reindex() }
+                    }
                 }
         }
     }
@@ -46,6 +49,7 @@ struct RootView: View {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                     ToolbarItem(placement: .topBarTrailing) {
                         ProfileButton(size: 36) { model.showProfile = true }
+                            .environment(\.accent, .primary)
                     }
                     .sharedBackgroundVisibility(.hidden)
                 }

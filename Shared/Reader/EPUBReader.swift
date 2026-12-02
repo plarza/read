@@ -70,8 +70,7 @@ final class EPUBReader {
     @ObservationIgnored var openOutside: (URL) -> Void = { _ in }
 
     @ObservationIgnored private let library: Library
-    @ObservationIgnored private let controller = WKUserContentController()
-    @ObservationIgnored private let bridge = Bridge()
+    @ObservationIgnored private let controller: WKUserContentController
     @ObservationIgnored private var typography: Typography
     @ObservationIgnored private var colors: PaperColors
     @ObservationIgnored private var animates = true
@@ -80,10 +79,12 @@ final class EPUBReader {
     @ObservationIgnored private var fraction = 0.0
     @ObservationIgnored private var span = 1.0
     @ObservationIgnored private var lenient = false
+    /// The page has said where it is since the book opened.
+    @ObservationIgnored private var reported = false
     @ObservationIgnored private var lastTarget = Target.start
     @ObservationIgnored private let starts: [Double]
     /// `READ_TRACE=1` logs every place the page reports.
-    private static let traces = ProcessInfo.processInfo.environment["READ_TRACE"] == "1"
+    static let traces = ProcessInfo.processInfo.environment["READ_TRACE"] == "1"
     private static let script: String = {
         guard let url = Bundle.main.url(forResource: "reader", withExtension: "js") else { return "" }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
@@ -96,18 +97,18 @@ final class EPUBReader {
         self.typography = typography
         self.colors = colors
         starts = epub.publication.starts
-        var configuration = WebPage.Configuration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController = controller
-        if let scheme = URLScheme(BookScheme.name) { configuration.urlSchemeHandlers[scheme] = BookScheme(epub: epub) }
-        page = WebPage(configuration: configuration, navigationDecider: OnlyTheBook())
-        #if DEBUG
-        page.isInspectable = true
-        #endif
-        controller.add(bridge, name: "read")
-        bridge.receive = { [weak self] name, body in self?.receive(name, body) }
+        // Every book is read in the one page, whose web process is already running: starting one took seconds.
+        let shared = ReaderPage.shared
+        page = shared.page
+        controller = shared.controller
+        BookScheme.books.open(epub, as: book.id)
+        shared.bridge.receive = { [weak self] name, body in self?.receive(name, body) }
         progress = book.progress
         open(book.place.value)
+    }
+
+    isolated deinit {
+        BookScheme.books.close(id)
     }
 
     // MARK: Going places
@@ -191,10 +192,10 @@ final class EPUBReader {
         tapped = nil
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: script(for: index, target), injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        let events = page.load(BookScheme.url(for: publication.chapters[index].path, lenient: lenient))
+        let events = page.load(BookScheme.url(for: publication.chapters[index].path, book: id, lenient: lenient))
         Task {
             do {
-                for try await event in events { Log.note("reader: load \(event)") }
+                for try await event in events where Self.traces { Log.note("reader: load \(event)") }
             } catch {
                 Log.note("reader: chapter \(index) failed to load: \(error)")
             }
@@ -372,8 +373,12 @@ final class EPUBReader {
             bookmarksHere = body["bookmarks"] as? [String] ?? []
             let atEnd = body["end"] as? Bool == true && chapter == (publication.chapters.lastIndex { $0.linear } ?? publication.chapters.count - 1)
             progress = atEnd ? 1 : progress(chapter: chapter, fraction: fraction)
-            let place = Place(anchor: anchor, progress: progress)
+            let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
             if Self.traces { Log.note("reader: page \(pageNumber + 1) of \(pageCount), \(anchor)") }
+            // Opening a book never read isn't reading it: its place is kept once you move from where it opened.
+            let first = !reported
+            reported = true
+            if first, library.book(id)?.place.value == nil { return }
             library.update(id) { book in
                 book.place.set(place)
                 // Reaching the last page finishes a book. Going back doesn't unfinish it.
@@ -423,9 +428,44 @@ final class EPUBReader {
         guard let r = value as? [String: Any] else { return .zero }
         return CGRect(x: r["x"] as? Double ?? 0, y: r["y"] as? Double ?? 0, width: r["w"] as? Double ?? 0, height: r["h"] as? Double ?? 0)
     }
+}
+
+/// The one web page books are read in, made when the app starts so its web process is running by the time a book
+/// opens. Each book's files are served to it under the book's own host (`read-book://<book>/…`).
+@MainActor
+final class ReaderPage {
+    static let shared = ReaderPage()
+
+    let page: WebPage
+    let controller = WKUserContentController()
+    let bridge = Bridge()
+
+    private init() {
+        var configuration = WebPage.Configuration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController = controller
+        if let scheme = URLScheme(BookScheme.name) { configuration.urlSchemeHandlers[scheme] = BookScheme() }
+        page = WebPage(configuration: configuration, navigationDecider: OnlyTheBook())
+        #if DEBUG
+        page.isInspectable = true
+        #endif
+        controller.add(bridge, name: "read")
+    }
+
+    /// Starts the web process, on an empty page in the books' origin.
+    static func warm() {
+        let events = shared.page.load(BookScheme.blank)
+        Task {
+            do {
+                for try await event in events where EPUBReader.traces { Log.note("reader: warm \(event)") }
+            } catch {
+                Log.note("reader: the page didn't start (\(error.localizedDescription))")
+            }
+        }
+    }
 
     /// What the page posts, as a name and a dictionary.
-    private final class Bridge: NSObject, WKScriptMessageHandler {
+    final class Bridge: NSObject, WKScriptMessageHandler {
         var receive: (String, [String: Any]) -> Void = { _, _ in }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -434,10 +474,11 @@ final class EPUBReader {
         }
     }
 
-    /// A book's page only ever loads the book.
+    /// The page only ever loads books.
     private struct OnlyTheBook: WebPage.NavigationDeciding {
         func decidePolicy(for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences) async -> WKNavigationActionPolicy {
-            action.request.url?.scheme == BookScheme.name ? .allow : .cancel
+            let scheme = action.request.url?.scheme
+            return scheme == BookScheme.name ? .allow : .cancel
         }
     }
 }

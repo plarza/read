@@ -554,13 +554,14 @@
     if (paged()) {
       const next = currentPage() + direction;
       if (next < 0 || next >= pages) { post('edge', { direction }); return; }
-      toPage(next, animated !== false && settings.animate);
+      // A page turns at once, as a printed one appears when you turn it.
+      toPage(next, false);
     } else {
       const s = scroller();
       const step = (window.innerHeight - settings.top - settings.bottom) * 0.9;
       if (direction > 0 && atEnd()) { post('edge', { direction }); return; }
       if (direction < 0 && s.scrollTop <= 2) { post('edge', { direction }); return; }
-      s.scrollBy({ top: direction * step, behavior: settings.animate ? 'smooth' : 'instant' });
+      s.scrollBy({ top: direction * step, behavior: 'instant' });
     }
   }
 

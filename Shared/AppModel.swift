@@ -61,6 +61,8 @@ final class AppModel {
                 let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil))?.sorted { $0.path < $1.path } ?? [url]
                 for file in files where ["epub", "pdf"].contains(file.pathExtension.lowercased()) { _ = try? await library.add(file) }
             }
+            // `READ_OPEN_AFTER` waits that many seconds first, as someone choosing a book would.
+            if let wait = environment["READ_OPEN_AFTER"].flatMap(Double.init) { try? await Task.sleep(for: .seconds(wait)) }
             if let title = environment["READ_OPEN"], let book = library.books.first(where: { $0.title.value.localizedCaseInsensitiveContains(title) }) {
                 // `READ_AT` is how far through to open it, from 0 to 1.
                 if let at = environment["READ_AT"].flatMap(Double.init) {

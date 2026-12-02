@@ -25,6 +25,8 @@ nonisolated struct Place: Codable, Sendable, Equatable {
     var anchor: String
     /// From 0 at the first page to 1 at the last.
     var progress: Double
+    /// The chapter it's in, for the library to say where you are without opening the book.
+    var chapter: String?
 }
 
 /// A highlight's colour. The raw values are what's stored and what the page's styles are named.
@@ -109,7 +111,8 @@ nonisolated struct Book: Codable, Sendable, Equatable, Identifiable {
     }
 
     var progress: Double { finished.value ? 1 : place.value?.progress ?? 0 }
-    var started: Bool { place.value != nil }
+    /// Read into: past its first page, or finished. A book only opened isn't started.
+    var started: Bool { finished.value || (place.value?.progress ?? 0) >= 0.0005 }
     /// When it was last read, or added if never.
     var lastRead: Date { place.value == nil ? added : place.time }
     var liveHighlights: [Highlight] { highlights.filter { !$0.removed }.sorted { $0.progress < $1.progress } }

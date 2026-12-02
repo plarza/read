@@ -336,6 +336,7 @@ struct ReaderScreen: View {
 
     private func start() {
         guard open?.id != id, let book, let file = model.library.file(book) else { return }
+        Log.note("reader: opening \(book.title.value)")
         do {
             let opened = try OpenBook(book, file: file, library: model.library, typography: typography, colors: colors)
             opened.setTap { x in tapped(x) }
