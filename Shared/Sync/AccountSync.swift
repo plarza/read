@@ -139,7 +139,8 @@ final class AccountSync {
             Log.note("sync: failed (\(error.localizedDescription))")
             // The aza node refuses every request from a client whose sign-in was revoked in the aza app. This
             // device's sign-in is over, so it's let go, and signing in again approves a new one.
-            if String(reflecting: error).contains("status: 403") {
+            let said = String(reflecting: error)
+            if said.contains("status: 403") || said.contains("answered 403") {
                 revoked = true
                 problem = "This device was signed out in the aza app. Sign in again to keep syncing."
                 ReadNode.forget()
