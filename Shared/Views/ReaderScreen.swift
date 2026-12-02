@@ -174,7 +174,8 @@ struct ReaderScreen: View {
                 if open.bookmarked, !controls {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Color(hex: accent))
+                        // In the page's own ink, unless a colour was chosen.
+                        .foregroundStyle(accent == Accent.standard ? colors.inkColor : Color(hex: accent))
                         .padding(.trailing, 24)
                         #if os(macOS)
                         .padding(.top, 14)

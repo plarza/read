@@ -30,7 +30,8 @@ Needs Xcode 27 and XcodeGen.
 |---|---|
 | Open the project | `xcodegen generate && open Read.xcodeproj` |
 | Sync tests and UI tests on the Simulator | `scripts/test.sh` |
-| Install on the iPhone and this Mac | `scripts/deploy.sh` |
+| Install on this Mac and send the iPhone build to TestFlight | `scripts/deploy.sh` |
+| Send to TestFlight only | `scripts/testflight.sh` |
 | Copy this Mac's Readest library in | `scripts/import-readest.sh` |
 | Build the Read node | `cd node && cargo build --release` |
 

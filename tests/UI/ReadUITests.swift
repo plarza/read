@@ -189,8 +189,28 @@ final class ReadUITests: XCTestCase {
         let smaller = app.buttons["appearance.smaller"]
         for _ in 0..<6 { smaller.tap() }
         app.buttons["paper.auto"].tap()
-        // The same words head the page, give or take the page break that moved with the type.
-        XCTAssertTrue(poll { abs(self.left - before) <= 1 }, "\(left) pages left, was \(before)")
+        // Back to the type it started in, and so to the very same page.
+        XCTAssertTrue(poll { self.left == before }, "\(left) pages left, was \(before)")
+    }
+
+    func testChangingTheTypeNeverMovesThePlace() {
+        open("The Lantern Road", chapter: 4)
+        turn(5)
+        let place = remaining, progress = app.staticTexts["reader.progress"].label
+        controls()
+        app.buttons["reader.appearance"].tap()
+        // Each typeface lays the chapter out afresh; going through several and back mustn't walk the place
+        // anywhere, as each relayout once did, a few lines back each time.
+        for face in ["avenir", "georgia", "palatino", "sanFrancisco", "charter", "newYork", "iowan", "original"] {
+            wait(app.buttons["face.\(face)"]).tap()
+            settle()
+        }
+        XCTAssertTrue(poll { self.remaining == place }, "after the typefaces, \(remaining), was \(place)")
+        let larger = app.buttons["appearance.larger"], smaller = app.buttons["appearance.smaller"]
+        for _ in 0..<4 { larger.tap(); settle() }
+        for _ in 0..<4 { smaller.tap(); settle() }
+        XCTAssertTrue(poll { self.remaining == place }, "after the sizes, \(remaining), was \(place)")
+        XCTAssertEqual(app.staticTexts["reader.progress"].label, progress)
     }
 
     func testALinkGoesToItsPlaceAndBackReturns() {

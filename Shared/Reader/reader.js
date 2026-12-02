@@ -290,16 +290,16 @@
     return { x: r.left + scroller().scrollLeft, y: r.top + scroller().scrollTop, w: r.width, h: r.height };
   }
 
-  function show(box, animated) {
+  function show(box) {
     if (!box) return;
-    if (paged()) toPage(Math.floor((box.x + 1) / pageWidth()), animated);
+    if (paged()) toPage(Math.floor((box.x + 1) / pageWidth()));
     // Exactly at the top, so the place read back is the place asked for.
     else scroller().scrollTo({ top: Math.max(0, box.y - settings.top - 6), behavior: 'instant' });
   }
 
-  function toPage(page, animated) {
+  function toPage(page) {
     const p = Math.max(0, Math.min(pages - 1, page));
-    scroller().scrollTo({ left: p * pageWidth(), behavior: animated ? 'smooth' : 'instant' });
+    scroller().scrollTo({ left: p * pageWidth(), behavior: 'instant' });
   }
 
   // The first words on screen: the reader's place.
@@ -348,11 +348,27 @@
   }
 
   let lastReport = '';
-  // Where the reader last came to rest.
-  let settled = { anchor: null, fraction: 0 };
+  // The reader's place: the words they're reading. Only moving changes it (a page turn, a swipe or scroll, a jump).
+  // Laying the chapter out again (other type, another window size, a font or picture arriving) goes back to it and
+  // never reads it back from the screen, so no number of restyles can walk it anywhere.
+  let place = { anchor: null, fraction: 0 };
+  // Where the last placement left the scroll, so the scroll events it causes aren't taken for the reader moving.
+  let rest = null;
   let relaying = false;
+  function pin() { rest = paged() ? { page: currentPage() } : { top: scroller().scrollTop }; }
+  function moved() {
+    if (!rest) return true;
+    return paged() ? currentPage() !== rest.page : Math.abs(scroller().scrollTop - rest.top) > 2;
+  }
+  // Takes the place from the screen: only after the reader moved.
+  function take() {
+    const range = topRange();
+    place = { anchor: range ? cfiFromRange(range) : null, fraction: fraction() };
+    pin();
+  }
   function report(force) {
     if (!ready || relaying) return;
+    if (!place.anchor && !rest) take();
     const range = topRange();
     const page = currentPage();
     const visible = [];
@@ -366,10 +382,9 @@
       page, pages, fraction: fraction(), end: atEnd(), start: paged() ? page === 0 : scroller().scrollTop <= 2,
       // How much of the chapter one screen is, so Swift can say how many pages are left.
       span: paged() ? 1 / pages : Math.min(1, window.innerHeight / Math.max(1, scroller().scrollHeight)),
-      anchor: range ? cfiFromRange(range) : `epubcfi(${spinePart()}/4)`,
+      anchor: place.anchor || `epubcfi(${spinePart()}/4)`,
       text: wordsFrom(range, 120), bookmarks: visible,
     };
-    settled = { anchor: range ? body.anchor : null, fraction: body.fraction };
     const key = JSON.stringify(body);
     if (!force && key === lastReport) return;
     lastReport = key;
@@ -396,24 +411,24 @@
     root().appendChild(rail);
   }
 
-  function go(target, animated) {
+  function go(target) {
     if (!target) return;
     if (target.anchor) {
       const range = rangeFromCFI(target.anchor);
-      if (range) { show(boxOf(range), animated); return; }
+      if (range) { show(boxOf(range)); return; }
     }
     if (target.fragment) {
       const el = document.getElementById(target.fragment) || document.getElementsByName(target.fragment)[0];
-      if (el) { const r = document.createRange(); r.selectNode(el); show(boxOf(r), animated); return; }
+      if (el) { const r = document.createRange(); r.selectNode(el); show(boxOf(r)); return; }
     }
     if (target.search) { found(target.search.pattern, target.search.ordinal); return; }
     if (target.end) {
-      if (paged()) toPage(pages - 1, false);
+      if (paged()) toPage(pages - 1);
       else scroller().scrollTo({ top: scroller().scrollHeight, behavior: 'instant' });
       return;
     }
     if (typeof target.fraction === 'number') {
-      if (paged()) toPage(Math.min(pages - 1, Math.floor(target.fraction * pages + 0.0001)), animated);
+      if (paged()) toPage(Math.min(pages - 1, Math.floor(target.fraction * pages + 0.0001)));
       else scroller().scrollTo({ top: target.fraction * scroller().scrollHeight, behavior: 'instant' });
     }
   }
@@ -544,18 +559,18 @@
     if (!all.length) return false;
     const pick = all[Math.max(0, Math.min(all.length - 1, ordinal || 0))];
     if (supported) CSS.highlights.set('read-found', new Highlight(pick));
-    show(boxOf(pick), false);
+    show(boxOf(pick));
     return true;
   }
 
   // ---- Touches, clicks and keys -------------------------------------------------------------------------------
 
-  function turn(direction, animated) {
+  function turn(direction) {
     if (paged()) {
       const next = currentPage() + direction;
       if (next < 0 || next >= pages) { post('edge', { direction }); return; }
       // A page turns at once, as a printed one appears when you turn it.
-      toPage(next, false);
+      toPage(next);
     } else {
       const s = scroller();
       const step = (window.innerHeight - settings.top - settings.bottom) * 0.9;
@@ -583,7 +598,7 @@
       if (url.href.split('#')[0] === document.baseURI.split('#')[0] && url.hash) {
         const id = decodeURIComponent(url.hash.slice(1));
         post('link', { url: url.href, here: true, from: (topRange() && cfiFromRange(topRange())) || null });
-        go({ fragment: id }, false);
+        go({ fragment: id });
         return;
       }
       post('link', { url: url.href, here: false });
@@ -651,7 +666,7 @@
   let scrollTimer = 0;
   document.addEventListener('scroll', () => {
     clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => report(false), 140);
+    scrollTimer = setTimeout(() => { if (relaying) return; if (moved()) take(); report(false); }, 140);
   }, { passive: true, capture: true });
 
   let size = [window.innerWidth, window.innerHeight];
@@ -663,17 +678,36 @@
     relayout();
   });
 
-  // Lays the chapter out again (the window changed size, or the type did) and returns to the words that were at
-  // the top of the last settled page. Not the words on screen now: mid-resize, those can be any page's.
+  // Lays the chapter out again (the window changed size, the type did, a font or picture arrived) and goes back to
+  // the reader's place. The place stays as it was: only moving changes it.
   function relayout() {
-    if (config.trace) post('error', { message: `relayout ${window.innerWidth}x${window.innerHeight} page ${currentPage()} of ${pages}` });
-    const back = settled;
+    if (!ready) return;
+    if (config.trace) post('error', { message: `relayout ${window.innerWidth}x${window.innerHeight} page ${currentPage()} of ${pages} at ${place.anchor} fonts ${document.fonts && document.fonts.status}` });
+    clearTimeout(scrollTimer);
     relaying = true;
     style.textContent = css();
     layout();
-    go(back.anchor ? { anchor: back.anchor } : { fraction: back.fraction }, false);
+    go(place.anchor ? { anchor: place.anchor } : { fraction: place.fraction });
+    pin();
     relaying = false;
     report(true);
+  }
+
+  // A font or picture that arrives late changes the layout as surely as a restyle does.
+  let lateTimer = 0;
+  function late(why) {
+    if (!ready) return;
+    if (config.trace) post('error', { message: `late ${why} fonts ${document.fonts && document.fonts.status}` });
+    clearTimeout(lateTimer); lateTimer = setTimeout(relayout, 60);
+  }
+  if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', (e) => late('fonts ' + e.fontfaces.map((f) => f.family).join(',')));
+  document.addEventListener('load', (e) => { if (e.target && e.target.tagName && /^(img|image)$/i.test(e.target.tagName)) late('picture'); }, true);
+
+  // Goes where Swift asked. A place given as words is the place; any other jump is a move, read from the screen.
+  function jump(target) {
+    go(target);
+    const range = target && target.anchor && rangeFromCFI(target.anchor);
+    if (range) { place = { anchor: target.anchor, fraction: fraction() }; pin(); } else take();
   }
 
   // ---- Starting -----------------------------------------------------------------------------------------------
@@ -707,15 +741,16 @@
     layout();
     setHighlights(config.highlights);
     setBookmarks(config.bookmarks);
-    go(config.target, false);
     if (config.trace) {
       const p = document.querySelector('p');
       const cs = p && getComputedStyle(p);
       post('error', { message: `type lang=${root().getAttribute('lang')}/${root().getAttribute('xml:lang')}/${p && p.closest('[lang]') && p.closest('[lang]').getAttribute('lang')} hyphens=${cs && cs.webkitHyphens}/${cs && cs.hyphens} align=${cs && cs.textAlign} wrap=${cs && cs.textWrap} locale=${cs && cs.webkitLocale}` });
     }
-    if (config.trace) post('error', { message: `start ${window.innerWidth}x${window.innerHeight} target ${JSON.stringify(config.target)} page ${currentPage()} of ${pages} left ${scroller().scrollLeft}` });
+    if (config.trace) post('error', { message: `start ${window.innerWidth}x${window.innerHeight} target ${JSON.stringify(config.target)} pages ${pages}` });
     root().classList.remove('read-loading');
     ready = true;
+    // Back where the reader was, or wherever Swift sent them.
+    jump(config.target);
     report(true);
     // Not an animation frame: those don't come while the web view is covered.
     setTimeout(() => post('ready', { pages }), 0);
@@ -726,8 +761,14 @@
 
   window.reader = {
     turn,
-    go: (target, animated) => { go(target, animated); setTimeout(() => report(true), animated ? 380 : 30); },
-    restyle: (next) => { settings = next; relayout(); },
+    go: (target) => { jump(target); report(true); },
+    restyle: (next) => {
+      // Swift's dictionaries come in any order, so compare with the keys sorted.
+      const same = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x));
+      if (same(next) === same(settings)) return;
+      settings = next;
+      relayout();
+    },
     setHighlights: (list) => { setHighlights(list); },
     setBookmarks: (list) => { setBookmarks(list); report(true); },
     highlightSelection: (id, tint) => {

@@ -180,7 +180,7 @@ final class PDFReader {
         guard !matches.isEmpty, let selection = page.selection(for: matches[min(hit.ordinal, matches.count - 1)].range) else {
             return go(page: hit.part)
         }
-        selection.color = PlatformColor.systemOrange.withAlphaComponent(0.5)
+        selection.color = PlatformColor.systemYellow.withAlphaComponent(0.5)
         found = selection
         view.highlightedSelections = [selection]
         view.go(to: selection)

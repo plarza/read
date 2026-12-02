@@ -15,7 +15,7 @@ enum ReaderPanel: String, Identifiable {
 final class AppModel {
     static let shared = AppModel()
     nonisolated static let appID = "read.aza.network"
-    static let accent = "E0752D"
+    static let accent = Accent.standard
 
     let library = Library.shared
     /// The book being read.

@@ -87,7 +87,7 @@ final class EPUBReader {
     @ObservationIgnored private var lastTarget = Target.start
     @ObservationIgnored private let starts: [Double]
     /// `READ_TRACE=1` logs every place the page reports.
-    static let traces = ProcessInfo.processInfo.environment["READ_TRACE"] == "1"
+    static let traces = ProcessInfo.processInfo.environment["READ_TRACE"] == "1" || UserDefaults.standard.bool(forKey: "readTrace")
     private static let script: String = {
         guard let url = Bundle.main.url(forResource: "reader", withExtension: "js") else { return "" }
         return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
@@ -255,7 +255,7 @@ final class EPUBReader {
             "theme": [
                 "page": "#" + colors.page, "ink": "#" + colors.ink, "link": "#" + colors.link, "dark": colors.dark,
                 "selection": colors.dark ? "rgba(10, 132, 255, 0.45)" : "rgba(0, 122, 255, 0.24)",
-                "found": colors.dark ? "rgba(255, 159, 10, 0.9)" : "rgba(255, 149, 0, 0.5)",
+                "found": colors.dark ? "rgba(255, 214, 10, 0.9)" : "rgba(255, 204, 0, 0.5)",
                 "wash": colors.dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.05)",
             ],
         ]
@@ -263,6 +263,7 @@ final class EPUBReader {
 
     func set(_ typography: Typography, _ colors: PaperColors, animates: Bool) {
         guard typography != self.typography || colors != self.colors || animates != self.animates else { return }
+        if Self.traces { Log.note("reader: restyled") }
         let reload = typography.mode != self.typography.mode
         self.typography = typography
         self.colors = colors

@@ -24,6 +24,13 @@ nonisolated struct Typography: Equatable, Sendable {
     #endif
     static let sizes = 12.0...36.0
     static let key = "typography"
+
+    /// Field by field. Without this, being `RawRepresentable` makes `==` compare the stored JSON, which isn't
+    /// written the same way twice, so equal settings looked changed and the book was laid out again for nothing.
+    static func == (a: Typography, b: Typography) -> Bool {
+        a.mode == b.mode && a.face == b.face && a.size == b.size && a.leading == b.leading && a.margin == b.margin
+            && a.justify == b.justify && a.hyphens == b.hyphens && a.paper == b.paper
+    }
 }
 
 /// `@AppStorage` keeps it as JSON. Settings saved before a field existed read as that field's default.
@@ -48,7 +55,9 @@ extension Typography: RawRepresentable {
     var rawValue: String {
         let stored = Stored(mode: mode, face: face, size: size, leading: leading, margin: margin, justify: justify,
                             hyphens: hyphens, paper: paper)
-        return (try? JSONEncoder().encode(stored)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(stored)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 }
 
