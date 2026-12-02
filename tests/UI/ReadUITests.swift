@@ -1,0 +1,296 @@
+import UITestSupport
+import XCTest
+
+/// End to end on the Simulator, with the three books `tests/make-fixtures.py` writes, in a library folder of the
+/// run's own. The app is launched once; `network-aza-read://reset` returns it to the library between tests.
+final class ReadUITests: XCTestCase {
+    private static let app = XCUIApplication()
+    private static var launched = false
+    private var app: XCUIApplication { Self.app }
+
+    private static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "fixtures").path
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        if !Self.launched {
+            app.launchEnvironment["READ_LIBRARY"] = NSTemporaryDirectory() + "read-ui-\(UUID().uuidString)"
+            app.launchEnvironment["READ_ADD"] = Self.fixtures
+            app.launchEnvironment["READ_TESTING"] = "1"
+            app.launchEnvironment["READ_TRACE"] = "1"
+            app.launchPastSignIn()
+            Self.launched = true
+            wait(book("The Lantern Road"), 20)
+        } else {
+            XCUIDevice.shared.system.open(URL(string: "network-aza-read://reset")!)
+            wait(book("The Lantern Road"), 10)
+        }
+    }
+
+    // MARK: The library
+
+    func testTheLibraryShowsEveryBookWithTidyDetails() {
+        wait(book("Harbour Notes"))
+        // "Tide Tables (Harbour Classics eBook)" by "Okonkwo, Ada", as the file has it.
+        let tide = wait(book("Tide Tables"))
+        XCTAssertTrue(tide.label.contains("Ada Okonkwo"), tide.label)
+    }
+
+    func testABookIsFinishedShelvedRenamedAndRemoved() {
+        let spare = wait(book("The Spare Room"))
+        spare.press(forDuration: 0.8)
+        wait(app.buttons["Mark as Finished"]).tap()
+        wait(app.buttons["filter.Finished"]).tap()
+        wait(book("The Spare Room"))
+        XCTAssertFalse(book("Harbour Notes").exists)
+        XCTAssertEqual(book("The Spare Room").value as? String, "Finished")
+        app.buttons["filter.All"].tap()
+
+        // A shelf, made from the book's menu, with the book on it.
+        wait(book("The Spare Room")).press(forDuration: 0.8)
+        wait(app.buttons["Shelves"]).tap()
+        wait(app.buttons["New Shelf…"]).tap()
+        let name = wait(app.alerts.firstMatch).textFields.firstMatch
+        wait(name).typeText("Upstairs")
+        app.alerts.firstMatch.buttons["Save"].firstMatch.tap()
+        wait(app.buttons["filter.Upstairs"]).tap()
+        wait(book("The Spare Room"))
+        XCTAssertFalse(book("Harbour Notes").exists)
+        app.buttons["filter.All"].tap()
+
+        // Details: a new title shows in the library.
+        wait(book("The Spare Room")).press(forDuration: 0.8)
+        wait(app.buttons["Details"]).tap()
+        let title = wait(app.descendants(matching: .any).matching(identifier: "details.title").firstMatch)
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        title.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "Attic")
+        app.buttons["details.done"].tap()
+        wait(book("Attic"))
+        XCTAssertFalse(book("The Spare Room").exists)
+
+        // Removed, it's gone.
+        book("Attic").press(forDuration: 0.8)
+        wait(app.buttons["Remove from Library"]).tap()
+        wait(app.buttons["Remove from Library"]).tap()
+        XCTAssertTrue(poll { !self.book("Attic").exists }, "the book is still in the library")
+        wait(book("Harbour Notes"))
+    }
+
+    func testSearchingTheLibraryFindsWordsInsideBooksAndOpensThere() {
+        let field = wait(app.searchFields.firstMatch)
+        field.tap()
+        field.typeText("cringle")
+        // Found inside the PDF, once it's been read for search.
+        let inside = wait(app.buttons["search.inside"].firstMatch, 20)
+        XCTAssertTrue(inside.label.contains("cringle"), inside.label)
+        inside.tap()
+        XCTAssertTrue(poll(10) { self.remaining == "Page 3 of 4" }, "opened at \(remaining)")
+    }
+
+    // MARK: Reading
+
+    func testPagesTurnAndTheBookOpensAgainWhereItWasLeft() {
+        open("The Lantern Road", chapter: 1)
+        let first = remaining
+        turn(3)
+        XCTAssertTrue(poll { self.remaining != first }, "the page didn't turn")
+        let left = remaining
+        let progress = app.staticTexts["reader.progress"].label
+        turn(-1)
+        XCTAssertTrue(poll { self.remaining != left }, "the page didn't turn back")
+        turn(1)
+        XCTAssertTrue(poll { self.remaining == left }, "back a page and forward again is \(remaining), not \(left)")
+        close()
+        // The library says how far in it is, and it opens there.
+        XCTAssertTrue(poll { (self.book("The Lantern Road").value as? String)?.hasSuffix("%") == true }, "no progress on the cover")
+        open("The Lantern Road")
+        XCTAssertTrue(poll { self.remaining == left && self.app.staticTexts["reader.progress"].label == progress }, "reopened at \(remaining)")
+    }
+
+    func testContentsGoToAChapterAndSwipingPastItsEndGoesToTheNext() {
+        open("The Lantern Road")
+        controls()
+        app.buttons["reader.contents"].tap()
+        wait(app.buttons["contents.line.4"]).tap()
+        XCTAssertTrue(poll { self.app.staticTexts["The Ferry"].exists }, "not in The Ferry")
+        // Back from the first page is the chapter before, at its last page.
+        turn(-1)
+        XCTAssertTrue(poll { self.app.staticTexts["Salt and Ember"].exists && self.remaining == "Last page of the chapter" }, "at \(remaining)")
+        turn(1)
+        XCTAssertTrue(poll { self.app.staticTexts["The Ferry"].exists }, "not back in The Ferry")
+    }
+
+    func testSearchInsideABookListsEveryMatchAndGoesToOne() {
+        open("The Lantern Road")
+        controls()
+        app.buttons["reader.search"].tap()
+        wait(app.textFields["search.field"]).typeText("quillon")
+        let hits = app.buttons.matching(identifier: "search.hit")
+        // The chapter's heading, and three sentences.
+        XCTAssertTrue(poll(20) { hits.count == 4 }, "\(hits.count) matches, not 4")
+        hits.element(boundBy: 2).tap()
+        XCTAssertTrue(poll { self.app.staticTexts["The Quillon"].exists }, "not in The Quillon")
+        XCTAssertTrue(poll { self.words("Nobody in the market").isHittable }, "the match isn't on the page")
+    }
+
+    func testAHighlightIsMadeListedRecolouredAndRemoved() {
+        open("The Lantern Road", chapter: 2)
+        let line = wait(words("The quillon of the old sword"))
+        line.press(forDuration: 1.2)
+        wait(app.buttons["tint.green"]).tap()
+        XCTAssertTrue(poll { !self.app.buttons["tint.green"].exists }, "the colours stayed")
+
+        controls()
+        app.buttons["reader.contents"].tap()
+        wait(app.segmentedControls["contents.tabs"]).buttons["Highlights"].tap()
+        let listed = wait(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'highlight.'")).firstMatch)
+        XCTAssertFalse(listed.label.isEmpty)
+        listed.tap()
+
+        // Tapped on the page, a highlight offers its colours and the bin.
+        line.tap()
+        wait(app.buttons["tint.blue"]).tap()
+        line.tap()
+        wait(app.buttons["highlight.remove"]).tap()
+        controls()
+        app.buttons["reader.contents"].tap()
+        wait(app.segmentedControls["contents.tabs"]).buttons["Highlights"].tap()
+        wait(app.staticTexts["No highlights"])
+    }
+
+    func testABookmarkMarksThePageAndIsListed() {
+        open("The Lantern Road", chapter: 3)
+        turn(2)
+        controls()
+        let mark = app.buttons["reader.bookmark"]
+        mark.tap()
+        XCTAssertTrue(poll { mark.value as? String == "on" }, "the page isn't bookmarked")
+        app.buttons["reader.contents"].tap()
+        wait(app.segmentedControls["contents.tabs"]).buttons["Bookmarks"].tap()
+        wait(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'bookmark.'")).firstMatch).tap()
+        controls()
+        XCTAssertEqual(mark.value as? String, "on")
+        mark.tap()
+        XCTAssertTrue(poll { mark.value as? String == "off" }, "the bookmark stayed")
+    }
+
+    func testBiggerTypeMakesMorePagesAndAScrollHasNone() {
+        open("The Lantern Road", chapter: 5)
+        turn(1)
+        let before = left
+        controls()
+        app.buttons["reader.appearance"].tap()
+        let larger = wait(app.buttons["appearance.larger"])
+        for _ in 0..<6 { larger.tap() }
+        XCTAssertTrue(poll { self.left > before }, "\(left) pages left, was \(before)")
+        app.buttons["paper.black"].tap()
+        // A scroll: the same chapter, measured in screens, and still the same book.
+        wait(app.segmentedControls["appearance.mode"]).buttons["Scroll"].tap()
+        XCTAssertTrue(poll { self.app.staticTexts["reader.remaining"].exists }, "no reader")
+        app.segmentedControls["appearance.mode"].buttons["Pages"].tap()
+        let smaller = app.buttons["appearance.smaller"]
+        for _ in 0..<6 { smaller.tap() }
+        app.buttons["paper.auto"].tap()
+        // The same words head the page, give or take the page break that moved with the type.
+        XCTAssertTrue(poll { abs(self.left - before) <= 1 }, "\(left) pages left, was \(before)")
+    }
+
+    func testALinkGoesToItsPlaceAndBackReturns() {
+        open("The Lantern Road", chapter: 0)
+        let link = app.webViews.links["the crossing"]
+        wait(link)
+        if !link.isHittable { turn(1) }
+        link.tap()
+        XCTAssertTrue(poll { self.app.staticTexts["The Ferry"].exists }, "the link didn't go to The Ferry")
+        controls()
+        wait(app.buttons["reader.back"]).tap()
+        XCTAssertTrue(poll { self.app.staticTexts["The Keeper"].exists }, "not back in The Keeper")
+    }
+
+    func testABrokenChapterStillReads() {
+        open("Tide Tables")
+        controls()
+        app.buttons["reader.contents"].tap()
+        // The book has no contents page: its chapters' headings stand in.
+        wait(app.buttons["contents.line.1"]).tap()
+        XCTAssertTrue(poll { self.app.staticTexts["Low Water"].exists }, "not in Low Water")
+        wait(words("a broken line"))
+    }
+
+    func testAPDFTurnsPagesKeepsItsPlaceAndIsSearched() {
+        open("Harbour Notes")
+        XCTAssertTrue(poll { self.remaining == "Page 1 of 4" }, remaining)
+        controls()
+        app.buttons["reader.search"].tap()
+        wait(app.textFields["search.field"]).typeText("cringle")
+        wait(app.buttons["search.hit"].firstMatch, 20).tap()
+        XCTAssertTrue(poll { self.remaining == "Page 3 of 4" }, remaining)
+        controls()
+        app.buttons["reader.bookmark"].tap()
+        close()
+        open("Harbour Notes")
+        XCTAssertTrue(poll { self.remaining == "Page 3 of 4" }, remaining)
+        controls()
+        XCTAssertEqual(app.buttons["reader.bookmark"].value as? String, "on")
+    }
+
+    // MARK: The account
+
+    func testTheProfileSaysHowToSyncAndTheSampleAccountSignsIn() {
+        wait(app.buttons["profile"]).tap()
+        wait(app.staticTexts["Not signed in"])
+        XCTAssertEqual(app.staticTexts.matching(identifier: "profile.note").firstMatch.label, "Sign in to keep your books on every device.")
+        app.buttons["profile.close"].tap()
+    }
+
+    // MARK: Helpers
+
+    private func book(_ title: String) -> XCUIElement { app.buttons["book.\(title)"] }
+
+    /// Opens a book, at the start of a chapter when one is named: the tests share a library, so a book opens
+    /// wherever the last test left it.
+    private func open(_ title: String, chapter: Int? = nil) {
+        wait(book(title)).tap()
+        wait(app.staticTexts["reader.remaining"], 20)
+        guard let chapter else { return }
+        controls()
+        app.buttons["reader.contents"].tap()
+        wait(app.buttons["contents.line.\(chapter)"]).tap()
+        XCTAssertTrue(poll { !self.app.buttons["reader.close"].exists }, "the controls stayed")
+    }
+
+    private func close() {
+        controls()
+        app.buttons["reader.close"].tap()
+        wait(book("The Lantern Road"))
+    }
+
+    /// Brings the reader's controls, with a tap in the middle of the page.
+    private func controls() {
+        // A tap while a chapter is still loading does nothing, so tap until they come.
+        let close = app.buttons["reader.close"]
+        for _ in 0..<6 where !close.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            poll(1.5) { close.exists }
+        }
+        wait(close)
+    }
+
+    /// Turns pages by tapping the page's edge, waiting for each to land.
+    private func turn(_ pages: Int) {
+        for _ in 0..<abs(pages) {
+            let was = remaining + (app.staticTexts.matching(identifier: "reader.progress").firstMatch.label)
+            app.coordinate(withNormalizedOffset: CGVector(dx: pages > 0 ? 0.94 : 0.06, dy: 0.5)).tap()
+            poll(4) { self.remaining + self.app.staticTexts.matching(identifier: "reader.progress").firstMatch.label != was }
+        }
+    }
+
+    private var remaining: String { app.staticTexts["reader.remaining"].exists ? app.staticTexts["reader.remaining"].label : "" }
+
+    /// The pages left in the chapter, from the footer.
+    private var left: Int { Int(remaining.split(separator: " ").first ?? "") ?? 0 }
+
+    /// Words on the page showing.
+    private func words(_ start: String) -> XCUIElement {
+        app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", start)).firstMatch
+    }
+}

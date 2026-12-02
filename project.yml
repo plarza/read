@@ -1,0 +1,180 @@
+name: Read
+options:
+  bundleIdPrefix: network.aza
+  deploymentTarget:
+    iOS: "27.0"
+    macOS: "27.0"
+  createIntermediateGroups: true
+packages:
+  AzaUI:
+    url: https://github.com/plarza/ui
+    from: 0.14.0
+  # Imported directly (the sync client), not only through AzaUI.
+  AzaKit:
+    url: https://github.com/plarza/protocol
+    from: 0.5.1
+settings:
+  base:
+    DEVELOPMENT_TEAM: H5A6B4L9W8
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+targets:
+  Read-iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: iOS
+    dependencies:
+      - package: AzaUI
+      - package: AzaKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read
+        PRODUCT_NAME: Read
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Read
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        # ProMotion: without this, iPhone caps the app's animations at 60 Hz.
+        CADisableMinimumFrameDurationOnPhone: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.books
+        # Books open here from Files, AirDrop and other apps' share sheets, and are copied into the library.
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: EPUB
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+        CFBundleURLTypes:
+          - CFBundleURLName: network.aza.read
+            CFBundleURLSchemes: [network-aza-read]
+    entitlements:
+      path: iOS/Read.entitlements
+      properties:
+        # aza sign-ins come back as universal links to read.aza.network/aza.
+        com.apple.developer.associated-domains:
+          - applinks:read.aza.network
+  Read-macOS:
+    type: application
+    platform: macOS
+    sources:
+      - path: Shared
+      - path: macOS
+    dependencies:
+      - package: AzaUI
+      - package: AzaKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read
+        PRODUCT_NAME: Read
+        CODE_SIGN_ENTITLEMENTS: macOS/Read.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: macOS/Info.plist
+      properties:
+        CFBundleDisplayName: Read
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.books
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: EPUB
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.idpf.epub-container]
+          - CFBundleTypeName: PDF
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf]
+        CFBundleURLTypes:
+          - CFBundleURLName: network.aza.read
+            CFBundleURLSchemes: [network-aza-read]
+    entitlements:
+      path: macOS/Read.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+  # In process, inside the app: two devices' libraries syncing through stand-ins for the aza node and the Read
+  # node, and the fixture books read, indexed and searched.
+  ReadSyncTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: tests/Sync
+    dependencies:
+      - target: Read-iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.synctests
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Read.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Read
+        BUNDLE_LOADER: $(TEST_HOST)
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+  # Copies a Readest library into Read's (scripts/import-readest.sh).
+  read-import:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Shared/Core
+      - path: tools/import-readest
+    settings:
+      base:
+        PRODUCT_NAME: read-import
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.import
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_ALLOWED: NO
+  ReadUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: tests/UI
+    dependencies:
+      - target: Read-iOS
+      - package: AzaUI
+        product: UITestSupport
+    settings:
+      base:
+        # XCTestCase's overrides are nonisolated, so tests can't default to the main actor.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_VERSION: "5.0"
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.uitests
+        TEST_TARGET_NAME: Read-iOS
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  Read-iOS:
+    build:
+      targets:
+        Read-iOS: all
+    test:
+      targets: [ReadSyncTests, ReadUITests]
+      # The app the sync tests run inside keeps to a library of its own and animates nothing.
+      environmentVariables:
+        READ_TESTING: "1"
+  Read-macOS:
+    build:
+      targets:
+        Read-macOS: all
+  read-import:
+    build:
+      targets:
+        read-import: all

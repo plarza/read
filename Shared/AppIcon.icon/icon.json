@@ -1,0 +1,19 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.96078,0.60000,0.29020,1.00000",
+      "srgb:0.87843,0.45882,0.17647,1.00000"
+    ],
+    "orientation": { "start": { "x": 0, "y": 0 }, "stop": { "x": 1, "y": 1 } }
+  },
+  "groups": [
+    {
+      "name": "Book",
+      "layers": [ { "name": "book", "image-name": "book.png", "glass": false } ],
+      "shadow": { "kind": "neutral", "opacity": 0.5 },
+      "translucency": { "enabled": false, "value": 0 },
+      "specular": true
+    }
+  ],
+  "supported-platforms": { "squares": "shared" }
+}

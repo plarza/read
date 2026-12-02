@@ -1,0 +1,10 @@
+Read.xcodeproj/
+build
+build.noindex/
+iOS/Info.plist
+macOS/Info.plist
+iOS/Read.entitlements
+macOS/Read.entitlements
+node/target/
+.DS_Store
+tests/fixtures/

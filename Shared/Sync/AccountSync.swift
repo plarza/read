@@ -1,0 +1,149 @@
+import AzaKit
+import AzaUI
+import Foundation
+import Observation
+#if os(iOS)
+import UIKit
+#endif
+
+/// Runs `Sync` with the signed-in aza account: at launch, whenever the app comes forward, a moment after
+/// anything in the library changes, when the account signs in, and every ten minutes while the app runs.
+@Observable
+final class AccountSync {
+    static let shared = AccountSync(library: .shared)
+
+    /// When everything last reached the account, and what went wrong if the last try didn't.
+    private(set) var lastSynced: Date? = UserDefaults.standard.object(forKey: "lastSynced") as? Date
+    private(set) var problem: String?
+    private(set) var running = false
+    /// Files sent and fetched so far in the run going on.
+    private(set) var moved = 0
+    /// Books waiting for their device to finish sending them.
+    private(set) var waiting = 0
+    /// How much of the Read node's room the account uses.
+    private(set) var usage: ReadNode.Usage?
+
+    @ObservationIgnored private let library: Library
+    @ObservationIgnored private let sync: Sync
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var again = false
+    @ObservationIgnored private var soon: Task<Void, Never>?
+
+    init(library: Library) {
+        self.library = library
+        sync = Sync(library: library)
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        library.changed = { [weak self] in self?.runSoon() }
+        watchAccount()
+        Task {
+            while true {
+                run()
+                try? await Task.sleep(for: .seconds(600))
+            }
+        }
+    }
+
+    private func watchAccount() {
+        withObservationTracking { _ = Account.shared.client } onChange: {
+            Task { @MainActor in
+                if Account.shared.client == nil { ReadNode.forget() }
+                self.run()
+                self.watchAccount()
+            }
+        }
+    }
+
+    /// A page turn saves the place; a few seconds of them are one sync.
+    private func runSoon() {
+        soon?.cancel()
+        soon = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { run() }
+        }
+    }
+
+    /// Syncs now, or straight after the sync already running.
+    func run() {
+        guard started else { return }
+        if running {
+            again = true
+            return
+        }
+        running = true
+        #if os(iOS)
+        // Leaving the app: iOS gives it a little longer to finish, and ends the app if it isn't told it's done
+        // by the time that's up; then the sync stops, for the next one.
+        let background = Background()
+        #endif
+        let work = Task {
+            repeat {
+                again = false
+                await once()
+            } while again && !Task.isCancelled
+            running = false
+            moved = 0
+            #if os(iOS)
+            background.end()
+            #endif
+        }
+        #if os(iOS)
+        background.id = UIApplication.shared.beginBackgroundTask(withName: "sync") {
+            work.cancel()
+            background.end()
+        }
+        #else
+        _ = work
+        #endif
+    }
+
+    #if os(iOS)
+    /// The background task a sync runs under, ended once, by whichever finishes first.
+    private final class Background {
+        var id = UIBackgroundTaskIdentifier.invalid
+
+        func end() {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+    }
+    #endif
+
+    private func once() async {
+        guard let client = Account.shared.client, let identity = await client.identity() else {
+            problem = nil
+            return
+        }
+        do {
+            let node = try await ReadNode.open(client, identity: identity)
+            let outcome = try await sync.run(records: AzaRecords(client: client), files: node, identity: identity) { [weak self] outcome in
+                self?.moved = outcome.uploaded + outcome.downloaded
+            }
+            waiting = outcome.waiting
+            usage = try? await node.usage()
+            lastSynced = .now
+            UserDefaults.standard.set(lastSynced, forKey: "lastSynced")
+            problem = nil
+            Log.note("sync: done, \(outcome.uploaded) sent, \(outcome.downloaded) fetched\(outcome.took ? ", took in what another device wrote" : "")")
+        } catch {
+            problem = error.localizedDescription
+            Log.note("sync: failed (\(error.localizedDescription))")
+        }
+    }
+
+    nonisolated private struct AzaRecords: RecordStore {
+        let client: AzaClient
+
+        func readAll() async throws -> [Sync.Item] { try await client.readAll().map(Self.item) }
+        func readChanges() async throws -> [Sync.Item] { try await client.readChanges().map(Self.item) }
+        func write(name: String, version: UInt64, data: Data) async throws {
+            try await client.write(name: name, version: version, data: data)
+        }
+
+        private static func item(_ i: AzaKit.SyncItem) -> Sync.Item { Sync.Item(name: i.name, version: i.version, data: i.data) }
+    }
+}

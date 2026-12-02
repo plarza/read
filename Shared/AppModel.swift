@@ -1,0 +1,129 @@
+import AzaUI
+import Foundation
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The reader's panels.
+enum ReaderPanel: String, Identifiable {
+    case contents, search, appearance
+    var id: String { rawValue }
+}
+
+/// What the app is showing: the library, and the book open over it.
+@Observable
+final class AppModel {
+    static let shared = AppModel()
+    nonisolated static let appID = "read.aza.network"
+    static let accent = "E0752D"
+
+    let library = Library.shared
+    /// The book being read.
+    var reading: Book.ID?
+    /// Where the open book should start, when a search result or a highlight opened it rather than the library.
+    var arrival: Arrival?
+    var showProfile = false
+    var showImporter = false
+    /// Which books the library shows, and what's typed in its search field.
+    var filter = LibraryFilter.all
+    var query = ""
+    /// The search field has the keyboard.
+    var searching = false
+    /// The reader's panel that's open: contents, search or appearance.
+    var panel: ReaderPanel?
+    /// What went wrong adding a file, said once.
+    var problem: Problem?
+
+    /// A place to open a book at, other than where it was left.
+    enum Arrival: Equatable {
+        case anchor(String)
+        case hit(SearchHit, query: String)
+    }
+
+    struct Problem: Identifiable {
+        let id = UUID()
+        var title: String
+        var message: String
+    }
+
+    static let types: [UTType] = [.epub, .pdf]
+    /// UI tests and screenshots launch with `READ_TESTING=1`: nothing animates.
+    static let isTesting = ProcessInfo.processInfo.environment["READ_TESTING"] == "1"
+
+    init() {
+        #if DEBUG
+        // Tests and screenshots: `READ_ADD` names files (or folders of them) to add at launch, `READ_OPEN` a title to open.
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["READ_ADD"] != nil || environment["READ_OPEN"] != nil else { return }
+        Task {
+            for path in (environment["READ_ADD"] ?? "").split(separator: ":") {
+                let url = URL(fileURLWithPath: String(path))
+                let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil))?.sorted { $0.path < $1.path } ?? [url]
+                for file in files where ["epub", "pdf"].contains(file.pathExtension.lowercased()) { _ = try? await library.add(file) }
+            }
+            if let title = environment["READ_OPEN"], let book = library.books.first(where: { $0.title.value.localizedCaseInsensitiveContains(title) }) {
+                // `READ_AT` is how far through to open it, from 0 to 1.
+                if let at = environment["READ_AT"].flatMap(Double.init) {
+                    library.update(book.id) { $0.place.set(Place(anchor: "", progress: at)) }
+                }
+                open(library.book(book.id) ?? book)
+            }
+        }
+        #endif
+    }
+
+    func open(_ book: Book, at arrival: Arrival? = nil) {
+        self.arrival = arrival
+        reading = book.id
+    }
+
+    func close() {
+        panel = nil
+        reading = nil
+        arrival = nil
+    }
+
+    /// Adds files to the library, and opens the book if it was only one.
+    func add(_ urls: [URL], open: Bool = false) {
+        Task {
+            var last: Book?
+            var failures: [String] = []
+            for url in urls {
+                do {
+                    last = try await library.add(url)
+                } catch {
+                    failures.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            if !failures.isEmpty {
+                problem = Problem(title: failures.count == 1 ? "Couldn't add the book" : "Couldn't add \(failures.count) books",
+                                  message: failures.joined(separator: "\n"))
+            } else if open, urls.count == 1, let last {
+                self.open(last)
+            }
+        }
+    }
+
+    /// A link that opened the app: a file to add, or (in DEBUG) `network-aza-read://reset` between UI tests.
+    func handle(_ url: URL) {
+        if url.isFileURL {
+            add([url], open: true)
+            return
+        }
+        #if DEBUG
+        if url.scheme == "network-aza-read", url.host() == "reset" {
+            // Panels first: a book can't close under a sheet it's presenting.
+            panel = nil
+            showProfile = false
+            showImporter = false
+            query = ""
+            searching = false
+            filter = .all
+            Task {
+                await Task.yield()
+                close()
+            }
+        }
+        #endif
+    }
+}
