@@ -44,17 +44,6 @@ enum OpenBook {
         }
     }
 
-    /// The same, in as few words as fit beside a chapter's name.
-    var left: String {
-        switch self {
-        case .epub(let r):
-            let left = r.pagesLeft
-            return left == 0 ? "Last page" : left == 1 ? "1 page left" : "\(left) pages left"
-        case .pdf(let r):
-            return "\(r.pageIndex + 1) of \(r.pageCount)"
-        }
-    }
-
     /// How far there is to go, in the book's own terms.
     var remaining: String {
         switch self {
@@ -116,6 +105,60 @@ enum OpenBook {
         case .pdf(let r):
             return r.contents.map { Line(id: $0.id, title: $0.title, level: $0.level, progress: r.pageCount > 1 ? Double($0.page) / Double(r.pageCount - 1) : 0) }
         }
+    }
+
+    /// Which page, from 0, and of how many: in the chapter for an EPUB, in the book for a PDF. Where the reader
+    /// is, or with `progress`, where that point falls (nil while its chapter isn't laid out).
+    func page(at progress: Double? = nil) -> (page: Int, of: Int)? {
+        switch self {
+        case .epub(let r):
+            if let progress { return r.page(at: progress) }
+            return r.shown ? (max(0, r.pageCount - 1 - r.pagesLeft), r.pageCount) : nil
+        case .pdf(let r):
+            return (progress.map { r.page(at: $0) } ?? r.pageIndex, r.pageCount)
+        }
+    }
+
+    /// How much of the book a page is, from 0 to 1.
+    var pageSpan: Double {
+        switch self {
+        case .epub(let r): r.pageSpan
+        case .pdf(let r): 1 / Double(max(1, r.pageCount - 1))
+        }
+    }
+
+    /// One step of the slider: a chapter, from the contents.
+    struct Part: Equatable {
+        /// Its contents line; nil for what comes before the first.
+        var line: Int?
+        var title: String
+        var start: Double
+        var end: Double
+    }
+
+    /// The book as chapters, at most `limit` of them: the contents from its top level, down a level while that
+    /// gives too few (a book in three parts steps by the chapters in them).
+    func parts(limit: Int, title: String) -> [Part] {
+        let lines = contents.enumerated().sorted { ($0.element.progress, $0.offset) < ($1.element.progress, $1.offset) }.map(\.element)
+        var picked: [Line] = []
+        for level in Set(lines.map(\.level)).sorted() {
+            var these: [Line] = []
+            for line in lines where line.level <= level {
+                if let last = these.last, line.progress - last.progress < 0.000001 { continue }
+                these.append(line)
+            }
+            if these.count > limit, !picked.isEmpty { break }
+            picked = these
+            if picked.count >= 8 { break }
+        }
+        var parts = picked.map { Part(line: $0.id, title: $0.title, start: min(max($0.progress, 0), 1), end: 1) }
+        if parts.first.map({ $0.start > 0.0005 }) ?? true { parts.insert(Part(line: nil, title: title, start: 0, end: 1), at: 0) }
+        for k in parts.indices.dropLast() { parts[k].end = parts[k + 1].start }
+        return parts.filter { $0.end > $0.start }
+    }
+
+    func go(part: Part) {
+        if let line = part.line { go(line: line) } else { go(progress: part.start) }
     }
 
     /// The chapter a highlight or bookmark is in, for grouping them.

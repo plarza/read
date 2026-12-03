@@ -150,6 +150,8 @@ final class PDFReader {
         keep()
     }
 
+    func page(at progress: Double) -> Int { index(of: progress) }
+
     private func index(of progress: Double) -> Int {
         min(max(0, Int((progress * Double(pageCount - 1)).rounded())), pageCount - 1)
     }

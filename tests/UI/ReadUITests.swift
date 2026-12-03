@@ -105,19 +105,35 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { self.remaining == left && self.app.staticTexts["reader.progress"].label == progress }, "reopened at \(remaining)")
     }
 
-    func testTheSliderGoesAnywhereAndThePlaceIsKept() {
+    func testTheSliderStepsByChapterGoesPageByPageNearItAndFastAboveItAndThePlaceIsKept() {
         open("The Lantern Road", chapter: 0)
         controls()
-        let slider = app.sliders["reader.scrubber"]
-        slider.adjust(toNormalizedSliderPosition: 0.7)
-        XCTAssertTrue(poll { (60...80).contains(self.percent) }, "the slider went to \(percent)%")
-        // Back to where it was before the slider, offered and kept.
+        let bar = wait(app.descendants(matching: .any)["reader.scrubber"])
+        func at(_ x: CGFloat, up: CGFloat = 0) -> XCUICoordinate {
+            bar.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).withOffset(CGVector(dx: 0, dy: -up))
+        }
+        func value() -> String { bar.value as? String ?? "" }
+        func page() -> Int { Int(value().components(separatedBy: "page ").dropFirst().first?.split(separator: " ").first ?? "") ?? -1 }
+        func chapter() -> String { value().components(separatedBy: ",").first ?? "" }
+
+        // A tap on a chapter goes to its first page, and offers the way back.
+        let first = chapter()
+        at(0.6).tap()
+        XCTAssertTrue(poll { chapter() != first && page() == 1 }, "the tap went to \(value())")
         XCTAssertTrue(app.buttons["Back to Your Page"].waitForExistence(timeout: 3), "no way back")
-        // Further on. (A slider is only so precise under test, and a page of this short book can span several
-        // per cent: a small step can land on the same page.)
-        let there = percent
-        slider.adjust(toNormalizedSliderPosition: 0.95)
-        XCTAssertTrue(poll { self.percent > there }, "still at \(percent)%")
+
+        // On the bar, a short drag is a page or two, in the same chapter.
+        let there = chapter(), percent = self.percent
+        at(0.3).press(forDuration: 0.1, thenDragTo: at(0.3).withOffset(CGVector(dx: 30, dy: 0)))
+        XCTAssertTrue(poll { (2...4).contains(page()) && chapter() == there }, "a short drag went to \(value())")
+        XCTAssertTrue(poll { self.percent >= percent }, "went back to \(self.percent)%")
+
+        // High above it, the same sort of drag goes far through the book.
+        let before = self.percent
+        at(0.2).press(forDuration: 0.1, thenDragTo: at(0.2, up: 320).withOffset(CGVector(dx: 160, dy: 0)))
+        XCTAssertTrue(poll { self.percent - before >= 20 }, "high above, a drag only went from \(before)% to \(self.percent)%")
+
+        // Where it was let go is kept.
         let progress = app.staticTexts["reader.progress"].label
         close()
         open("The Lantern Road")

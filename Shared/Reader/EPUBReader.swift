@@ -565,6 +565,21 @@ final class EPUBReader {
         return max(0, Int(((1 - fraction) / max(span, 0.0001)).rounded()) - 1)
     }
 
+    /// The page a point in the book falls on, and how many its chapter has: known once that chapter is laid out.
+    func page(at progress: Double) -> (page: Int, of: Int)? {
+        let (chapter, fraction) = position(progress)
+        guard chapter == self.chapter, shown else { return nil }
+        if paging {
+            guard let paged else { return nil }
+            return (paged.page(of: Int(fraction * Double(paged.chapter.length) + 0.5)), paged.count)
+        }
+        let screens = max(1, Int((1 / max(span, 0.0001)).rounded()))
+        return (min(screens - 1, Int(fraction * Double(screens))), screens)
+    }
+
+    /// How much of the book one page of the chapter showing is.
+    var pageSpan: Double { publication.share(chapter) / Double(max(1, pageCount)) }
+
     /// The book's progress at a chapter and how far through it.
     func progress(chapter: Int, fraction: Double) -> Double {
         guard starts.indices.contains(chapter) else { return 0 }
