@@ -255,7 +255,7 @@ final class PagesView: NSView, PageHost {
             tall?.removeFromSuperview()
             for b in buttons { b.removeFromSuperview() }
             buttons = []
-            let surface = TallSurface(frame: .zero)
+            let surface = Surface(frame: .zero)
             setUp(surface)
             surface.setAccessibilityIdentifier("reader.text")
             document.addSubview(surface)

@@ -4,7 +4,7 @@ import AppKit
 /// Text set by Read's own engine, drawn and selectable: a page (its columns), or a whole chapter as one tall
 /// column for a scroll. A click selects nothing and goes to the page; a drag, double-click (a word) or
 /// triple-click (a paragraph) selects; ⌘C copies; Look Up is in the menu a right-click brings.
-class Surface: NSView {
+final class Surface: NSView {
     var columns: [(lines: [Placed], origin: CGPoint)] = [] { didSet { changed() } }
     var range = NSRange(location: 0, length: 0)
     var chapter: Chapter?
@@ -242,50 +242,5 @@ class Surface: NSView {
         guard let chapter, range.length > 0 else { return "" }
         return (chapter.text.string as NSString).substring(with: NSIntersectionRange(range, NSRange(location: 0, length: chapter.length))).replacing("\u{FFFC}", with: " ")
     }
-}
-/// A whole chapter as one tall surface, for a scroll: drawn in tiles as they come into view (on other threads,
-/// from a copy taken on this one), so a chapter many screens long is never one huge picture.
-final class TallSurface: Surface {
-    private nonisolated let lock = NSLock()
-    private nonisolated(unsafe) var snapshot: (columns: [(lines: [Placed], origin: CGPoint)], marks: [Mark], found: NSRange?,
-                                               selection: NSRange?, color: CGColor, scale: CGFloat) = ([], [], nil, nil, .clear, 2)
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layerContentsRedrawPolicy = .onSetNeedsDisplay
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func makeBackingLayer() -> CALayer {
-        let tiled = TiledLayer()
-        tiled.tileSize = CGSize(width: 1024, height: 1024)
-        tiled.levelsOfDetail = 1
-        return tiled
-    }
-
-    override func changed() {
-        lock.lock()
-        snapshot = (columns, marks, found, selection, selectionColor.cgColor, window?.backingScaleFactor ?? 2)
-        lock.unlock()
-        super.changed()
-    }
-
-    nonisolated override func draw(_ dirtyRect: NSRect) {
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        lock.lock()
-        let s = snapshot
-        lock.unlock()
-        for column in s.columns {
-            Drawing.draw(column.lines, at: column.origin, in: context, clip: dirtyRect, marks: s.marks, found: s.found, selection: s.selection,
-                         selectionColor: s.color, scale: s.scale)
-        }
-    }
-}
-
-/// Tiles that appear at once as they're drawn.
-nonisolated final class TiledLayer: CATiledLayer {
-    override class func fadeDuration() -> CFTimeInterval { 0 }
 }
 #endif
