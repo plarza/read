@@ -31,6 +31,8 @@ final class PagesView: NSView, PageHost {
     private let strip = FlippedView()
     private var surfaces = [Surface(), Surface(), Surface()]
     private var shown: [(paged: Paged, page: Int)?] = [nil, nil, nil]
+    /// Counts showings of pages, so drawing put off to the next frame is dropped if they've changed since.
+    private var shows = 0
     private var drag: CGFloat = 0
     private var swiping = false
     private var wheelAt = Date.distantPast
@@ -153,17 +155,22 @@ final class PagesView: NSView, PageHost {
                 nextShown[k] = (p, n)
             }
         }
+        var later: [() -> Void] = []
         for k in 0..<3 where next[k] == nil {
             let surface = free.removeFirst()
             next[k] = surface
             if let (p, n) = wanted[k] {
-                let page = p.pages[n]
-                surface.chapter = p.chapter
-                surface.range = page.range
-                surface.marks = p.marks
-                surface.found = p.found
-                surface.columns = page.columns.enumerated().map { ($1, p.geometry.columnOrigin($0)) }
-                surface.window?.invalidateCursorRects(for: surface)
+                let fill = {
+                    let page = p.pages[n]
+                    surface.chapter = p.chapter
+                    surface.range = page.range
+                    surface.marks = p.marks
+                    surface.found = p.found
+                    surface.columns = page.columns.enumerated().map { ($1, p.geometry.columnOrigin($0)) }
+                    surface.window?.invalidateCursorRects(for: surface)
+                }
+                // The page showing is drawn now; one beside it, the frame after, so a turn only moves drawn pages.
+                if k == 1 { fill() } else { later.append(fill) }
                 nextShown[k] = (p, n)
             } else {
                 surface.columns = []
@@ -178,6 +185,10 @@ final class PagesView: NSView, PageHost {
         }
         drag = 0
         placeStrip()
+        shows += 1
+        let show = shows
+        // Unless the pages have moved on again by then.
+        if !later.isEmpty { DispatchQueue.main.async { [weak self] in if self?.shows == show { later.forEach { $0() } } } }
     }
 
     // MARK: Swipes and the wheel

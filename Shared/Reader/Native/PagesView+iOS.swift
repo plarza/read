@@ -27,6 +27,8 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     private var surfaces = [Surface(), Surface(), Surface()]
     /// What each slot shows, so a page already drawn isn't drawn again.
     private var shown: [(paged: Paged, page: Int)?] = [nil, nil, nil]
+    /// Counts showings of pages, so drawing put off to the next frame is dropped if they've changed since.
+    private var shows = 0
     private var recentring = false
     private var selectionWhenTouched = false
     /// When the finger went down: a press long enough to select a word isn't also a tap.
@@ -139,11 +141,13 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
                 nextShown[k] = (p, n)
             }
         }
+        var later: [() -> Void] = []
         for k in 0..<3 where next[k] == nil {
             let surface = free.removeFirst()
             next[k] = surface
             if let (p, n) = wanted[k] {
-                fill(surface, p, n)
+                // The page showing is drawn now; one beside it, the frame after, so a turn only moves drawn pages.
+                if k == 1 { fill(surface, p, n) } else { later.append { [weak self] in self?.fill(surface, p, n) } }
                 nextShown[k] = (p, n)
             } else {
                 surface.columns = []
@@ -161,6 +165,10 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
         surfaces[0].accessibilityIdentifier = nil
         surfaces[2].accessibilityIdentifier = nil
         recentre(hasBefore: before != nil || reader.chapter > 0, hasAfter: after != nil || reader.chapter + 1 < reader.publication.chapters.count)
+        shows += 1
+        let show = shows
+        // Unless the pages have moved on again by then.
+        if !later.isEmpty { DispatchQueue.main.async { [weak self] in if self?.shows == show { later.forEach { $0() } } } }
     }
 
     private func fill(_ surface: Surface, _ paged: Paged, _ page: Int) {
