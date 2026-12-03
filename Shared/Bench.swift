@@ -12,6 +12,8 @@ enum Bench {
 
     /// The book open in the reader.
     static weak var reader: EPUBReader?
+    /// Syncs asked for (each is network for a signed-in reader).
+    static var syncs = 0
     /// When the library first showed its books.
     private static var appeared: Double?
     private static var waiters: [(name: String, done: CheckedContinuation<Bool, Never>)] = []
@@ -21,8 +23,12 @@ enum Bench {
     // MARK: What the app says
 
     /// The reader's page said something: "place" when it moved, "ready" when a chapter showed.
+    /// When each event last happened.
+    private static var happened: [String: Double] = [:]
+
     static func event(_ name: String) {
         guard on else { return }
+        happened[name] = now
         let matched = waiters.filter { $0.name == name }
         waiters.removeAll { $0.name == name }
         for waiter in matched { waiter.done.resume(returning: true) }
@@ -194,8 +200,15 @@ enum Bench {
             .sorted { $0.lastRead > $1.lastRead }.prefix(6)
         for book in books {
             let t = now
+            happened["made"] = nil
             model.open(book)
-            if await next("ready") { record("open.book", (now - t) * 1000) }
+            if await next("ready") {
+                let m = happened["made"] ?? t
+                record("open.book to reader made", (m - t) * 1000)
+                record("open.book reader made to page shown", (now - m) * 1000)
+                record("open.book", (now - t) * 1000)
+                notes["open " + book.title.value.prefix(30)] = String(format: "%.0f ms, %.1f MB", (now - t) * 1000, Double(book.size) / 1_048_576)
+            }
             await quiet()
             model.close()
             await quiet()
@@ -208,6 +221,15 @@ enum Bench {
         await idle("reader")
         let open = OpenBook.epub(reader)
         let reading = cpu()
+
+        // Reading as people read: a page every so often. How many syncs that asks for.
+        let syncsBefore = syncs
+        for _ in 0..<10 {
+            reader.turn(1)
+            _ = await next("place", timeout: 3)
+            try? await Task.sleep(for: .seconds(5))
+        }
+        record("sync runs for 10 pages read 5 s apart", Double(syncs - syncsBefore))
 
         // Turning pages.
         for _ in 0..<40 {

@@ -116,6 +116,7 @@ final class EPUBReader {
         progress = book.progress
         #if DEBUG || BENCH
         Bench.reader = self
+        Bench.event("made")
         #endif
         open(book.place.value)
     }
@@ -539,7 +540,7 @@ final class EPUBReader {
         guard !anchor.isEmpty else { return }
         let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
         let atEnd = atEnd
-        library.update(id) { book in
+        library.keepPlace(id) { book in
             book.place.set(place)
             // Reaching the last page finishes a book. Going back doesn't unfinish it.
             if atEnd { book.finished.set(true) }

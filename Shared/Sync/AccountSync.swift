@@ -4,6 +4,8 @@ import Foundation
 import Observation
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 /// Runs `Sync` with the signed-in aza account: at launch, whenever the app comes forward, a moment after
@@ -30,6 +32,7 @@ final class AccountSync {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var again = false
     @ObservationIgnored private var soon: Task<Void, Never>?
+    @ObservationIgnored private var later: Task<Void, Never>?
 
     init(library: Library) {
         self.library = library
@@ -42,10 +45,13 @@ final class AccountSync {
               ProcessInfo.processInfo.environment["READ_TESTING"] != "1" else { return }
         started = true
         library.changed = { [weak self] in self?.runSoon() }
+        library.read = { [weak self] in self?.runLater() }
         watchAccount()
         Task {
             while true {
-                run()
+                // What other devices did, every ten minutes while Read is in use: in the background it waits
+                // until it's back, which syncs at once.
+                if Self.inUse { run() }
                 try? await Task.sleep(for: .seconds(600))
             }
         }
@@ -61,7 +67,26 @@ final class AccountSync {
         }
     }
 
-    /// A page turn saves the place; a few seconds of them are one sync.
+    private static var inUse: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .active
+        #else
+        NSApplication.shared.isActive
+        #endif
+    }
+
+    /// The place moves with every page. A sync a page kept the phone's radio up all through a book: it's sent
+    /// within five minutes, with whatever else is going, and at once when Read is left (which syncs).
+    private func runLater() {
+        guard later == nil else { return }
+        later = Task {
+            try? await Task.sleep(for: .seconds(300))
+            later = nil
+            if !Task.isCancelled { run() }
+        }
+    }
+
+    /// A highlight, a bookmark, a shelf: a few seconds of them are one sync.
     private func runSoon() {
         soon?.cancel()
         soon = Task {
@@ -72,7 +97,13 @@ final class AccountSync {
 
     /// Syncs now, or straight after the sync already running.
     func run() {
+        #if DEBUG || BENCH
+        Bench.syncs += 1
+        #endif
         guard started else { return }
+        // This sync sends the place too.
+        later?.cancel()
+        later = nil
         if running {
             again = true
             return

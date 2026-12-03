@@ -44,23 +44,6 @@ struct ReaderScreen: View {
                     ReaderFooter(open: open, colors: colors, controls: controls, height: bottom)
                 }
                 .overlay { placed(marker(open), near: open.markRect) }
-                .overlay(alignment: .bottom) {
-                    // After a jump, the way back to where you were reading.
-                    if open.cameFrom != nil, !controls, open.markRect == nil {
-                        Button { open.goBack() } label: {
-                            Label("Back to Your Page", systemImage: "arrow.uturn.backward")
-                                .font(.footnote.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .frame(height: 36)
-                                .contentShape(.capsule)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .padding(.bottom, bottom + 6)
-                        .transition(.opacity)
-                        .accessibilityIdentifier("reader.back.pill")
-                    }
-                }
                 .overlay(alignment: .top) {
                     // On a phone or iPad the panels are sheets from the reader itself, which stays while you read: from
                     // the buttons, which go with the controls, a panel lost its source as it closed after a jump.
@@ -71,7 +54,31 @@ struct ReaderScreen: View {
                     #endif
                 }
                 .overlay(alignment: .bottom) {
-                    if controls { Scrubber(open: open, title: book?.title.value ?? "").transition(.opacity.combined(with: .offset(y: 8))) }
+                    // One container: the pill and the slider's glass are drawn together, not each on its own.
+                    // Its spacing is under the gap between them, so they never run into one shape.
+                    GlassEffectContainer(spacing: 6) {
+                    VStack(spacing: 10) {
+                        // After a jump, the way back to where you were reading: always here, above the slider when
+                        // the controls are up. (In the top bar its words didn't fit beside the tools on a phone.)
+                        if open.cameFrom != nil, open.markRect == nil {
+                            Button { open.goBack() } label: {
+                                Label("Back to Your Page", systemImage: "arrow.uturn.backward")
+                                    .font(.footnote.weight(.semibold))
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 14)
+                                    .frame(height: 36)
+                                    .contentShape(.capsule)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .transition(.opacity)
+                            .accessibilityIdentifier("reader.back.pill")
+                        }
+                        if controls { Scrubber(open: open, title: book?.title.value ?? "").transition(.opacity.combined(with: .offset(y: 8))) }
+                    }
+                    .padding(.bottom, controls ? 0 : bottom + 6)
+                    }
                 }
             } else if let failure {
                 unopened("Can't Open This Book", "book.closed", failure)
@@ -165,18 +172,6 @@ struct ReaderScreen: View {
             HStack(spacing: 10) {
                 GlassCircle("chevron.left", "Library") { model.close() }
                     .accessibilityIdentifier("reader.close")
-                if open.cameFrom != nil {
-                    Button { open.goBack() } label: {
-                        Label("Back to Your Page", systemImage: "arrow.uturn.backward")
-                            .font(.subheadline.weight(.medium))
-                            .padding(.horizontal, 14)
-                            .frame(height: GlassCircle.size)
-                            .contentShape(.capsule)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .accessibilityIdentifier("reader.back")
-                }
                 Spacer(minLength: 0)
                 tools(open, anchors: anchors)
             }

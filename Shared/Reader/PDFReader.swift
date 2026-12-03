@@ -127,7 +127,7 @@ final class PDFReader {
     private func keep() {
         let place = Place(anchor: "page:\(pageIndex)", progress: progress, chapter: chapterTitle)
         let last = pageIndex >= pageCount - 1
-        library.update(id) { book in
+        library.keepPlace(id) { book in
             book.place.set(place)
             if last { book.finished.set(true) }
         }

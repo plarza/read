@@ -55,8 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated { AppModel.shared.library.flush() }
     }
 
+    /// Leaving Read: what changed is written, and sent (the place in a book waits for this, or five minutes).
     func applicationDidResignActive(_ notification: Notification) {
-        MainActor.assumeIsolated { AppModel.shared.library.flush() }
+        MainActor.assumeIsolated {
+            AppModel.shared.library.flush()
+            AccountSync.shared.run()
+        }
     }
 
     /// A book dropped on the Dock icon, or opened with Read from Finder.

@@ -68,6 +68,8 @@ final class Library {
     @ObservationIgnored let index: SearchIndex
     /// Called after every change made here (not one taken from sync), to send it.
     @ObservationIgnored var changed: () -> Void = {}
+    /// Called after the place in a book moves, to send it before long.
+    @ObservationIgnored var read: () -> Void = {}
 
     init(storage: Storage) {
         #if DEBUG || BENCH
@@ -128,12 +130,21 @@ final class Library {
 
     /// Changes one book and saves it.
     func update(_ id: String, _ change: (inout Book) -> Void) {
+        update(id, reading: false, change)
+    }
+
+    /// The reader's place, which moves with every page: sent with the next sync rather than a sync of its own.
+    func keepPlace(_ id: String, _ change: (inout Book) -> Void) {
+        update(id, reading: true, change)
+    }
+
+    private func update(_ id: String, reading: Bool, _ change: (inout Book) -> Void) {
         guard var book = records[id] else { return }
         change(&book)
         guard book != records[id] else { return }
         records[id] = book
         save(book)
-        changed()
+        if reading { read() } else { changed() }
     }
 
     /// Adds a file to the library. The same file again is the same book, put back if it was taken out.

@@ -254,7 +254,7 @@ final class ReadUITests: XCTestCase {
         link.tap()
         XCTAssertTrue(poll { self.app.staticTexts["The Ferry"].exists }, "the link didn't go to The Ferry")
         controls()
-        wait(app.buttons["reader.back"]).tap()
+        wait(app.buttons["reader.back.pill"]).tap()
         XCTAssertTrue(poll { self.app.staticTexts["The Keeper"].exists }, "not back in The Keeper")
     }
 
