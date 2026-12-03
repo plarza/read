@@ -20,6 +20,8 @@ for ds in json.load(sys.stdin)["devices"].values():
         if d["name"] == "Read Tests": print(d["udid"]); sys.exit()')
 [[ -n $SIM ]] || { echo "no Read Tests simulator: run scripts/test.sh once" >&2; exit 1; }
 xcrun simctl bootstatus "$SIM" -b >/dev/null
+# A booted simulator is a whole iOS left running: about a tenth of a core each, for as long as it's up.
+trap 'xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true' EXIT
 xcodegen generate --use-cache >/dev/null
 xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination "platform=iOS Simulator,id=$SIM" \
   -derivedDataPath build/bench 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=BENCH' build -quiet 2>&1 | grep -E 'error:' && exit 1

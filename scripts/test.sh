@@ -52,6 +52,8 @@ for r in reversed([r for r in json.load(sys.stdin)["runtimes"] if r["platform"] 
   SIM=$(xcrun simctl create "Read Tests" "$TYPE" "$RUNTIME")
 fi
 budget 90 "boot simulator" build/boot.log xcrun simctl bootstatus "$SIM" -b
+# A booted simulator is a whole iOS left running: about a tenth of a core each, for as long as it's up.
+trap 'xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true' EXIT
 
 run() {
   xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination "platform=iOS Simulator,id=$SIM" \
