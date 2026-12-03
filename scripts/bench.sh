@@ -24,8 +24,12 @@ xcrun simctl bootstatus "$SIM" -b >/dev/null
 # KEEP_SIM=1 leaves it up, to measure a second run on an already warm one.
 [[ -n "${KEEP_SIM:-}" ]] || trap 'xcrun simctl shutdown "$SIM" >/dev/null 2>&1 || true' EXIT
 xcodegen generate --use-cache >/dev/null
-xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination "platform=iOS Simulator,id=$SIM" \
-  -derivedDataPath build/bench 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=BENCH' build -quiet 2>&1 | grep -E 'error:' && exit 1
+# Built twice at most: xcodebuild sometimes fails a step with "exit code 0" while the simulator is still coming up.
+build() {
+  xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination "platform=iOS Simulator,id=$SIM" \
+    -derivedDataPath build/bench 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=BENCH' build -quiet 2>&1 | grep -E 'error:'
+}
+if build; then build && exit 1; fi
 xcrun simctl terminate "$SIM" network.aza.read 2>/dev/null || true
 xcrun simctl install "$SIM" build/bench/Build/Products/Release-iphonesimulator/Read.app
 DATA=$(xcrun simctl get_app_container "$SIM" network.aza.read data)

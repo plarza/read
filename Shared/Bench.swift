@@ -49,8 +49,11 @@ enum Bench {
     private static let started = processStart()
 
     /// Waits for the page to say `name`, at most `timeout` seconds.
-    private static func next(_ name: String, timeout: Double = 15) async -> Bool {
-        await withCheckedContinuation { done in
+    /// Waits for an event. One that already happened since `since` counts: the native reader turns a page in the
+    /// same call that asks it to, so its event comes before anything could wait for it.
+    private static func next(_ name: String, timeout: Double = 15, since: Double? = nil) async -> Bool {
+        if let since, let at = happened[name], at >= since { return true }
+        return await withCheckedContinuation { done in
             waiters.append((name, done))
             Task {
                 try? await Task.sleep(for: .seconds(timeout))
@@ -225,8 +228,9 @@ enum Bench {
         // Reading as people read: a page every so often. How many syncs that asks for.
         let syncsBefore = syncs
         for _ in 0..<10 {
+            let t = now
             reader.turn(1)
-            _ = await next("place", timeout: 3)
+            _ = await next("place", timeout: 3, since: t)
             try? await Task.sleep(for: .seconds(5))
         }
         record("sync runs for 10 pages read 5 s apart", Double(syncs - syncsBefore))
@@ -235,7 +239,11 @@ enum Bench {
         for _ in 0..<40 {
             let t = now
             reader.turn(1)
-            if await next("place", timeout: 3) { record("page.turn", (now - t) * 1000) }
+            if await next("place", timeout: 3, since: t) {
+                // And the new page drawn: the frame after the turn.
+                await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+                record("page.turn", (now - t) * 1000)
+            }
             await quiet(0.05)
         }
 
