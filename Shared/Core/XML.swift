@@ -65,7 +65,7 @@ nonisolated final class XMLNode {
 nonisolated enum XML {
     static func parse(_ data: Data) -> XMLNode? {
         let builder = Builder()
-        let parser = XMLParser(data: entitiesResolved(data))
+        let parser = XMLParser(data: resolvedData(data))
         parser.delegate = builder
         parser.shouldProcessNamespaces = false
         parser.shouldResolveExternalEntities = false
@@ -74,16 +74,19 @@ nonisolated enum XML {
         return builder.root
     }
 
-    /// HTML's named characters aren't XML's: a contents page with `&nbsp;` in it would stop the parser.
-    private static func entitiesResolved(_ data: Data) -> Data {
-        guard data.contains(UInt8(ascii: "&")), var text = String(data: data, encoding: .utf8) else { return data }
-        guard text.contains(/&[A-Za-z][A-Za-z0-9]*;/) else { return data }
-        text.replace(/&([A-Za-z][A-Za-z0-9]*);/) { match in
+    private static func resolvedData(_ data: Data) -> Data {
+        guard data.contains(UInt8(ascii: "&")), let text = String(data: data, encoding: .utf8) else { return data }
+        return Data(entitiesResolved(text).utf8)
+    }
+
+    /// HTML's named characters aren't XML's: a page with `&nbsp;` in it would stop an XML parser.
+    static func entitiesResolved(_ text: String) -> String {
+        guard text.contains("&"), text.contains(/&[A-Za-z][A-Za-z0-9]*;/) else { return text }
+        return text.replacing(/&([A-Za-z][A-Za-z0-9]*);/) { match in
             let name = String(match.1)
             if ["amp", "lt", "gt", "quot", "apos"].contains(name) { return "&\(name);" }
             return HTMLText.named[name].map { "&#\($0.unicodeScalars.first!.value);" } ?? " "
         }
-        return Data(text.utf8)
     }
 
     private final class Builder: NSObject, XMLParserDelegate {

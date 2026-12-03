@@ -257,7 +257,7 @@ struct BookSearchPanel: View {
         if hits.isEmpty {
             Group {
                 if textless {
-                    Empty("No Text to Search", "This book is scanned pages.")
+                    Empty("No Text to Search")
                 } else if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
                     Empty("No Results")
                 } else if model.library.indexing > 0 {
@@ -395,11 +395,7 @@ struct AppearancePanel: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: Design.section) {
             Tabs(options: [(Typography.Mode.pages, "Pages"), (.scroll, "Scroll")], selection: $typography.mode, identifier: "appearance.mode")
-            if pdf {
-                Text("PDFs keep their own layout.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else {
+            if !pdf {
                 size
                 papers
                 faces

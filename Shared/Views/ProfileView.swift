@@ -13,7 +13,7 @@ struct ProfileView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     AccountRow().padding(.top, 8).environment(\.accent, .primary)
-                    footnote(status)
+                    if let status { footnote(status) }
 
                     heading("Library")
                     card {
@@ -29,7 +29,6 @@ struct ProfileView: View {
                             .padding(.vertical, 12)
                         }
                     }
-                    footnote("Your books, places, highlights, bookmarks and shelves sync through your aza account.")
 
                     heading("Appearance")
                     AppearanceSection()
@@ -57,14 +56,14 @@ struct ProfileView: View {
     }
 
     /// When the library last reached the account, or why it isn't getting there.
-    private var status: String {
-        if account.profile == nil { return sync.problem ?? "Sign in to sync your books across devices." }
-        if account.profile?.isSample == true { return "The sample account doesn't sync." }
+    private var status: String? {
+        if account.profile == nil { return sync.problem }
+        if account.profile?.isSample == true { return "The sample account doesn't sync" }
         if let problem = sync.problem { return "Not syncing: \(problem)" }
-        if sync.running { return sync.moved > 0 ? "Syncing… \(sync.moved) of your files moved" : "Syncing…" }
-        let waiting = sync.waiting > 0 ? " \(sync.waiting) \(sync.waiting == 1 ? "book is" : "books are") still downloading." : ""
-        guard let last = sync.lastSynced else { return "Not synced yet." }
-        return "Synced \(last.formatted(.relative(presentation: .named))).\(waiting)"
+        if sync.running { return sync.moved > 0 ? "Syncing · \(sync.moved) files moved" : "Syncing…" }
+        let waiting = sync.waiting > 0 ? " · \(sync.waiting) downloading" : ""
+        guard let last = sync.lastSynced else { return "Not synced yet" }
+        return "Synced \(last.formatted(.relative(presentation: .named)))\(waiting)"
     }
 
     private func heading(_ text: String) -> some View {

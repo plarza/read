@@ -20,10 +20,6 @@ struct ReadMacApp: App {
                 }
                 .task {
                     AccountSync.shared.start()
-                    Task(priority: .utility) {
-                        try? await Task.sleep(for: .milliseconds(500))
-                        ReaderPage.warm()
-                    }
                     await model.library.reindex()
                 }
         }

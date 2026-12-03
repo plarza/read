@@ -113,10 +113,10 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { (60...80).contains(self.percent) }, "the slider went to \(percent)%")
         // Back to where it was before the slider, offered and kept.
         XCTAssertTrue(app.buttons["Back to Your Page"].waitForExistence(timeout: 3), "no way back")
-        // Further on, within the chapter it's on. (A slider is only so precise under test: a step that small can
-        // land on the same page.)
+        // Further on. (A slider is only so precise under test, and a page of this short book can span several
+        // per cent: a small step can land on the same page.)
         let there = percent
-        slider.adjust(toNormalizedSliderPosition: 0.8)
+        slider.adjust(toNormalizedSliderPosition: 0.95)
         XCTAssertTrue(poll { self.percent > there }, "still at \(percent)%")
         let progress = app.staticTexts["reader.progress"].label
         close()
@@ -135,7 +135,7 @@ final class ReadUITests: XCTestCase {
         settle()
         XCTAssertTrue(poll { self.remaining == place && self.app.staticTexts["reader.progress"].label == progress },
                       "came back to \(remaining) \(app.staticTexts["reader.progress"].label), was \(place) \(progress)")
-        XCTAssertTrue(app.webViews.staticTexts.count > 0, "the page came back empty")
+        XCTAssertFalse((app.textViews["reader.text"].value as? String ?? "").isEmpty, "the page came back empty")
     }
 
     func testContentsGoToAChapterAndSwipingPastItsEndGoesToTheNext() {
@@ -166,7 +166,8 @@ final class ReadUITests: XCTestCase {
 
     func testAHighlightIsMadeListedRecolouredAndRemoved() {
         open("The Lantern Road", chapter: 2)
-        let line = wait(words("The quillon of the old sword"))
+        // A word of the body text (a full, justified line), away from the middle, where a tap brings the controls.
+        let line = wait(words("The quillon of the old sword")).coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.4))
         line.press(forDuration: 1.2)
         wait(app.buttons["tint.green"]).tap()
         XCTAssertTrue(poll { !self.app.buttons["tint.green"].exists }, "the colours stayed")
@@ -177,6 +178,7 @@ final class ReadUITests: XCTestCase {
         let listed = wait(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'highlight.'")).firstMatch)
         XCTAssertFalse(listed.label.isEmpty)
         listed.tap()
+        XCTAssertTrue(poll { !self.app.buttons["contents.tabs.Highlights"].exists }, "the contents stayed")
 
         // Tapped on the page, a highlight offers its colours and the bin.
         line.tap()
@@ -248,10 +250,10 @@ final class ReadUITests: XCTestCase {
 
     func testALinkGoesToItsPlaceAndBackReturns() {
         open("The Lantern Road", chapter: 0)
-        let link = app.webViews.links["the crossing"]
-        wait(link)
-        if !link.isHittable { turn(1) }
-        link.tap()
+        // Each page says which links are on it: turn until the one wanted is.
+        let link = app.links["the crossing"]
+        for _ in 0..<6 where !link.exists { turn(1) }
+        wait(link).tap()
         XCTAssertTrue(poll { self.app.staticTexts["The Ferry"].exists }, "the link didn't go to The Ferry")
         controls()
         wait(app.buttons["reader.back.pill"]).tap()
@@ -292,10 +294,10 @@ final class ReadUITests: XCTestCase {
 
     // MARK: The account
 
-    func testTheProfileSaysHowToSyncAndTheSampleAccountSignsIn() {
+    func testTheProfileSaysNotSignedIn() {
         wait(app.buttons["profile"]).tap()
         wait(app.staticTexts["Not signed in"])
-        XCTAssertEqual(app.staticTexts.matching(identifier: "profile.note").firstMatch.label, "Sign in to sync your books across devices.")
+        XCTAssertFalse(app.staticTexts.matching(identifier: "profile.note").firstMatch.exists, "a note under Not signed in")
         app.buttons["profile.close"].tap()
     }
 
@@ -354,6 +356,6 @@ final class ReadUITests: XCTestCase {
 
     /// Words on the page showing.
     private func words(_ start: String) -> XCUIElement {
-        app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", start)).firstMatch
+        app.textViews.matching(NSPredicate(format: "identifier == 'reader.text' AND value CONTAINS %@", start)).firstMatch
     }
 }

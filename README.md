@@ -20,7 +20,7 @@ Read is an ebook reader for iPhone, iPad and Mac, in SwiftUI with Liquid Glass. 
 
 ## How it works
 
-An EPUB is opened in place (`Zip`, `EPUB`) and served chapter by chapter to a SwiftUI `WebView` through a `URLSchemeHandler`, under a content security policy that loads nothing else. `reader.js` lays a chapter out as CSS columns, one screen each, keeps the place as an EPUB CFI and draws highlights with the CSS Custom Highlight API, so the book's own markup is never changed. PDFs open in PDFKit. Every book is named by its file's SHA-256; its record (details, place, highlights, bookmarks, shelves) is JSON that merges field by field, the later word winning, and syncs as AzaKit sync data. The files go to the Read node at `read.aza.network` (`node/`), which signs in with aza and keeps files by hash. Search is SQLite FTS5.
+An EPUB is opened in place (`Zip`, `EPUB`) and set by Read's own engine (`Shared/Reader/Native`): each chapter's markup is read with libxml2, styled by the book's CSS under the reader's choices and set as text, then broken into lines on every core with Core Text (hyphenated where a line would end loose, justified by word spacing) and stacked into pages. Pages are drawn by `Surface`, whose selection, Look Up and Translate are the system's own. The place, highlights and bookmarks are EPUB CFIs, so the book's own markup is never changed. PDFs open in PDFKit. Every book is named by its file's SHA-256; its record (details, place, highlights, bookmarks, shelves) is JSON that merges field by field, the later word winning, and syncs as AzaKit sync data. The files go to the Read node at `read.aza.network` (`node/`), which signs in with aza and keeps files by hash. Search is SQLite FTS5.
 
 ## Develop
 

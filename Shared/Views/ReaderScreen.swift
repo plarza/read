@@ -1,6 +1,5 @@
 import AzaUI
 import SwiftUI
-import WebKit
 
 /// A book, open. The page fills the window; a tap in its middle brings the controls, which float over it as glass.
 struct ReaderScreen: View {
@@ -151,13 +150,7 @@ struct ReaderScreen: View {
     private func page(_ open: OpenBook) -> some View {
         switch open {
         case .epub(let reader):
-            WebView(reader.page)
-                .webViewMagnificationGestures(.disabled)
-                .webViewBackForwardNavigationGestures(.disabled)
-                .webViewLinkPreviews(.disabled)
-                .webViewContentBackground(.hidden)
-                // Covered, not hidden, while a chapter loads: a hidden web view doesn't lay out.
-                .overlay { colors.pageColor.opacity(reader.shown ? 0 : 1).allowsHitTesting(false) }
+            EPUBPages(reader: reader, background: colors.pageColor)
                 .accessibilityIdentifier("reader.page")
         case .pdf(let reader):
             PDFPages(reader: reader, mode: typography.mode, background: colors.pageColor)

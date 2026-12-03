@@ -31,11 +31,6 @@ struct ReadApp: App {
                         AccountSync.shared.run()
                     }
                     if phase == .active {
-                        // After the library's first frame, not competing with it.
-                        Task(priority: .utility) {
-                            try? await Task.sleep(for: .milliseconds(500))
-                            ReaderPage.warm()
-                        }
                         Task { await model.library.reindex() }
                     }
                 }

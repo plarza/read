@@ -77,8 +77,6 @@ struct LibraryView: View {
             } else if all.isEmpty {
                 ContentUnavailableView {
                     Text("No Books")
-                } description: {
-                    Text("Add EPUB or PDF files.")
                 } actions: {
                     Button("Add Books") { model.showImporter = true }
                         .buttonStyle(.glassProminent)
@@ -97,7 +95,7 @@ struct LibraryView: View {
                                 .padding(.horizontal, Self.gutter)
                         }
                         if shown.isEmpty {
-                            Empty(emptyTitle, emptyMessage)
+                            Empty(emptyTitle)
                                 .padding(.top, 60)
                         } else {
                             VStack(alignment: .leading, spacing: 14) {
@@ -171,11 +169,6 @@ struct LibraryView: View {
         case .finished: "Nothing Finished Yet"
         case .shelf: "This Shelf Is Empty"
         }
-    }
-
-    private var emptyMessage: String? {
-        if case .shelf = filter { return "Add books from a book's menu." }
-        return nil
     }
 
     private func cell(_ book: Book) -> some View {

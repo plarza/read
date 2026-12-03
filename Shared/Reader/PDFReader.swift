@@ -319,12 +319,6 @@ final class PDFReader {
     }
 }
 
-#if os(macOS)
-typealias PlatformColor = NSColor
-#else
-typealias PlatformColor = UIColor
-#endif
-
 /// PDFKit's view, set up for reading: a page at a time, or one scroll.
 struct PDFPages {
     let reader: PDFReader
