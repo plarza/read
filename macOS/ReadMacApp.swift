@@ -11,6 +11,7 @@ struct ReadMacApp: App {
         Window("Read", id: "main") {
             MacRootView()
                 .environment(model)
+                .defaultAppStorage(AppModel.defaults)
                 .azaUI(name: "Read", accent: AppModel.accent, appID: AppModel.appID, scopes: ["sign-in", "read", "write"])
                 .frame(minWidth: 760, minHeight: 540)
                 .onOpenURL { model.handle($0) }

@@ -21,6 +21,7 @@ struct ReadApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .defaultAppStorage(AppModel.defaults)
                 .azaUI(name: "Read", accent: AppModel.accent, appID: AppModel.appID, scopes: ["sign-in", "read", "write"])
                 .onOpenURL { model.handle($0) }
                 .onChange(of: phase, initial: true) {

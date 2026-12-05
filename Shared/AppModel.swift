@@ -49,6 +49,14 @@ final class AppModel {
     static let types: [UTType] = [.epub, .pdf]
     /// UI tests and screenshots launch with `READ_TESTING=1`: nothing animates.
     static let isTesting = ProcessInfo.processInfo.environment["READ_TESTING"] == "1"
+    /// Settings. A run on another library folder (tests, screenshots) keeps its own, never the real ones.
+    static let defaults: UserDefaults = {
+        let environment = ProcessInfo.processInfo.environment
+        guard isTesting || environment["READ_LIBRARY"] != nil else { return .standard }
+        let defaults = UserDefaults(suiteName: "network.aza.read.testing") ?? .standard
+        if isTesting { defaults.removePersistentDomain(forName: "network.aza.read.testing") }
+        return defaults
+    }()
 
     init() {
         #if DEBUG || BENCH
