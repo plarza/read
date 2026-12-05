@@ -173,8 +173,10 @@ struct ReaderScreen: View {
                 tools(open)
             }
         }
+        .barPlacement(top)
         .overlay {
-            // The book, and the chapter you're in, between the two ends.
+            // The book, and the chapter you're in, centred on the window: not on the bar, which leaves room on the
+            // left for the window's buttons.
             VStack(spacing: 1) {
                 Text(book?.title.value ?? "").font(.subheadline.weight(.semibold))
                 if let heading = open.heading, heading != book?.title.value {
@@ -187,9 +189,10 @@ struct ReaderScreen: View {
             .opacity(open.cameFrom == nil ? 1 : 0)
             #if os(iOS)
             .hidden()
+            #else
+            .padding(.top, 4)
             #endif
         }
-        .barPlacement(top)
     }
 
     #if os(macOS)
