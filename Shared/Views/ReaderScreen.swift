@@ -45,13 +45,13 @@ struct ReaderScreen: View {
                 .overlay { placed(marker(open), near: open.markRect) }
                 .overlay(alignment: .top) {
                     // On a phone or iPad the panels are sheets from the reader itself, which stays while you read: from
-                    // the buttons, which go with the controls, a panel lost its source as it closed after a jump.
+                    // the buttons, which go with the controls, a panel lost its source as it closed after a jump. On a
+                    // Mac they're a card in the window.
                     if controls { bar(open).transition(.opacity.combined(with: .offset(y: -8))) }
                 }
                 #if os(macOS)
-                // On a Mac a panel is a popover from a stand-in for its button that's always there and isn't glass:
-                // from the button itself it closed as the pointer went from the button's glass onto it.
-                .overlay(alignment: .top) { anchors(open) }
+                .overlay { card(open) }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.panel)
                 #endif
                 .overlay(alignment: .bottom) {
                     // One container: the pill and the slider's glass are drawn together, not each on its own.
@@ -109,7 +109,10 @@ struct ReaderScreen: View {
         .onKeyPress(.leftArrow) { open?.turn(-1); return .handled }
         .onKeyPress(.rightArrow) { open?.turn(1); return .handled }
         .onKeyPress(.space) { open?.turn(1); return .handled }
-        .onKeyPress(.escape) { if controls { controls = false } else { model.close() }; return .handled }
+        .onKeyPress(.escape) {
+            if model.panel != nil { model.panel = nil } else if controls { controls = false } else { model.close() }
+            return .handled
+        }
         #if os(iOS)
         .statusBarHidden(!controls)
         .persistentSystemOverlays(controls ? .automatic : .hidden)
@@ -190,39 +193,43 @@ struct ReaderScreen: View {
     }
 
     #if os(macOS)
-    /// Where each panel's popover comes from: over its button, in the bar's place.
-    private func anchors(_ open: OpenBook) -> some View {
-        HStack(spacing: 10) {
-            Color.clear.frame(width: GlassCircle.size, height: GlassCircle.size)
-            Spacer(minLength: 0)
-            HStack(spacing: 0) {
-                anchor.popover(isPresented: showing(.contents), arrowEdge: .top) {
-                    ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents)
+    /// The open panel, as a card in the window under its button. Not a popover: AppKit closed those on its own,
+    /// as the pointer moved onto one or a setting in it changed the page behind.
+    @ViewBuilder
+    private func card(_ open: OpenBook) -> some View {
+        if let panel = model.panel {
+            Group {
+                switch panel {
+                case .contents: ContentsPanel(open: open, id: id) { jumped() }.environment(model)
+                case .search: BookSearchPanel(open: open, id: id) { jumped() }.environment(model)
+                case .appearance:
+                    ViewThatFits(in: .vertical) {
+                        AppearancePanel(typography: $typography, pdf: isPDF)
+                        ScrollView { AppearancePanel(typography: $typography, pdf: isPDF) }
+                    }
                 }
-                anchor.popover(isPresented: showing(.search), arrowEdge: .top) {
-                    BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search)
-                }
-                anchor.popover(isPresented: showing(.appearance), arrowEdge: .top) {
-                    AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance)
-                }
-                anchor
             }
-            .padding(.horizontal, 4)
+            .presentation(panel)
+            .clipShape(.rect(cornerRadius: 22))
+            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .shadow(color: .black.opacity(0.14), radius: 24, y: 8)
+            .padding(.top, top + 2)
+            .padding(.trailing, 14)
+            .padding(.bottom, bottom)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .id(panel)
+            .transition(.opacity.combined(with: .offset(y: -6)))
+            .onKeyPress(.escape) { model.panel = nil; return .handled }
         }
-        // Clear, so a click goes through to the page or the bar. Not `allowsHitTesting(false)`: the popover would
-        // take that on, and nothing in it could be clicked.
-        .barPlacement(top)
     }
-
-    private var anchor: some View { Color.clear.frame(width: GlassCircle.size - 2, height: GlassCircle.size) }
     #endif
 
     /// Contents, search, appearance and the bookmark, as one piece of glass.
     private func tools(_ open: OpenBook) -> some View {
         HStack(spacing: 0) {
-            tool("list.bullet", "Contents", "reader.contents") { model.panel = .contents }
-            tool("magnifyingglass", "Search", "reader.search") { model.panel = .search }
-            tool("textformat.size", "Appearance", "reader.appearance") { model.panel = .appearance }
+            tool("list.bullet", "Contents", "reader.contents") { toggle(.contents) }
+            tool("magnifyingglass", "Search", "reader.search") { toggle(.search) }
+            tool("textformat.size", "Appearance", "reader.appearance") { toggle(.appearance) }
             tool(open.bookmarked ? "bookmark.fill" : "bookmark", open.bookmarked ? "Remove Bookmark" : "Bookmark This Page", "reader.bookmark") {
                 open.toggleBookmark()
             }
@@ -246,6 +253,11 @@ struct ReaderScreen: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
         .help(label)
+    }
+
+    /// A panel's button opens it, or closes it if it's the one open.
+    private func toggle(_ panel: ReaderPanel) {
+        model.panel = model.panel == panel ? nil : panel
     }
 
     /// After a jump from a panel: the panel closes, and so do the controls, to show the page.
@@ -358,7 +370,9 @@ struct ReaderScreen: View {
 
     /// The sides of a page turn it; the middle brings the controls, or puts them away.
     private func tapped(_ x: Double) {
-        if controls {
+        if model.panel != nil {
+            model.panel = nil
+        } else if controls {
             controls = false
         } else if typography.mode == .pages, x < 0.24 {
             open?.turn(-1)
@@ -437,11 +451,12 @@ private extension View {
             #endif
     }
 
-    /// A panel is a popover beside its button on a Mac or iPad, and a sheet on an iPhone.
+    /// A panel is a card under its button on a Mac, and a sheet on an iPhone or iPad.
     func presentation(_ panel: ReaderPanel) -> some View {
         self
             #if os(macOS)
-            .frame(width: panel == .appearance ? 340 : 380, height: panel == .appearance ? nil : 540)
+            .frame(width: panel == .appearance ? 340 : 380)
+            .frame(maxHeight: panel == .appearance ? nil : 540)
             #else
             // Top-aligned, so a short sheet shows the top of the panel, never its middle.
             .frame(maxHeight: .infinity, alignment: .top)
