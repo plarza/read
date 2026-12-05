@@ -410,6 +410,10 @@ struct AppearancePanel: View {
                          identifier: "appearance.margin")
                 }
                 VStack(spacing: 0) {
+                    if typography.mode == .pages, Self.spreads {
+                        switchRow("Two Pages", $typography.spread, "appearance.spread")
+                        Hairline()
+                    }
                     switchRow("Justify Text", $typography.justify, "appearance.justify")
                     Hairline()
                     switchRow("Hyphenate", $typography.hyphens, "appearance.hyphens")
@@ -551,6 +555,13 @@ struct AppearancePanel: View {
             }
         }
     }
+
+    /// A phone is never wide enough for two pages.
+    #if os(macOS)
+    static let spreads = true
+    #else
+    static let spreads = UIDevice.current.userInterfaceIdiom == .pad
+    #endif
 
     // MARK: Spacing
 

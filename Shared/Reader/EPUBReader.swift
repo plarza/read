@@ -544,7 +544,8 @@ final class EPUBReader {
     /// Lays the chapter out again for the size, type or mode, and goes back to the reader's place.
     private func relayout() {
         guard let size else { return }
-        let geometry = Geometry(size: size, margin: typography.margin, textSize: typography.size, paged: paging)
+        let geometry = Geometry(size: size, margin: typography.margin, textSize: typography.size, paged: paging,
+                                spread: typography.spread)
         if geometry != self.geometry {
             self.geometry = geometry
             laid.removeAll()

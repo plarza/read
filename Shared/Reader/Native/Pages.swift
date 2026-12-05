@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Where the text goes on screen: a page is the window's width, split into one or two columns. A column is never
+/// Where the text goes on screen: a page is the window's width, split into one or two columns (two only if `spread`). A column is never
 /// wider than a comfortable line (about 70 characters); what's left over goes to the margins, so a wide window
 /// centres the text.
 nonisolated struct Geometry: Equatable, Sendable {
@@ -13,12 +13,12 @@ nonisolated struct Geometry: Equatable, Sendable {
     var top: CGFloat
     var bottom: CGFloat
 
-    init(size: CGSize, margin: CGFloat, textSize: CGFloat, paged: Bool) {
+    init(size: CGSize, margin: CGFloat, textSize: CGFloat, paged: Bool, spread: Bool = true) {
         width = size.width.rounded(.down)
         height = size.height.rounded(.down)
         let m = (min(margin, width * 0.2)).rounded()
         let measure = (textSize * 34).rounded()
-        columns = paged && width >= max(880, measure * 1.6) ? 2 : 1
+        columns = paged && spread && width >= max(880, measure * 1.6) ? 2 : 1
         column = min(((width - CGFloat(columns) * m * 2) / CGFloat(columns)).rounded(.down), measure)
         gap = (width / CGFloat(columns) - column).rounded(.down)
         top = 10

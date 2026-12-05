@@ -14,6 +14,8 @@ nonisolated struct Typography: Equatable, Sendable {
     var justify = true
     var hyphens = true
     var paper = Paper.auto
+    /// Two pages side by side when the window is wide enough for them.
+    var spread = true
 
     #if os(macOS)
     static let standardSize = 19.0
@@ -29,14 +31,14 @@ nonisolated struct Typography: Equatable, Sendable {
     /// written the same way twice, so equal settings looked changed and the book was laid out again for nothing.
     static func == (a: Typography, b: Typography) -> Bool {
         a.mode == b.mode && a.face == b.face && a.size == b.size && a.leading == b.leading && a.margin == b.margin
-            && a.justify == b.justify && a.hyphens == b.hyphens && a.paper == b.paper
+            && a.justify == b.justify && a.hyphens == b.hyphens && a.paper == b.paper && a.spread == b.spread
     }
 }
 
 /// `@AppStorage` keeps it as JSON. Settings saved before a field existed read as that field's default.
 extension Typography: RawRepresentable {
     private struct Stored: Codable {
-        var mode: Mode?, face: Face?, size: Double?, leading: Double?, margin: Double?, justify: Bool?, hyphens: Bool?, paper: Paper?
+        var mode: Mode?, face: Face?, size: Double?, leading: Double?, margin: Double?, justify: Bool?, hyphens: Bool?, paper: Paper?, spread: Bool?
     }
 
     init?(rawValue: String) {
@@ -50,11 +52,12 @@ extension Typography: RawRepresentable {
         justify = stored.justify ?? justify
         hyphens = stored.hyphens ?? hyphens
         paper = stored.paper ?? paper
+        spread = stored.spread ?? spread
     }
 
     var rawValue: String {
         let stored = Stored(mode: mode, face: face, size: size, leading: leading, margin: margin, justify: justify,
-                            hyphens: hyphens, paper: paper)
+                            hyphens: hyphens, paper: paper, spread: spread)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         return (try? encoder.encode(stored)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
