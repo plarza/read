@@ -181,3 +181,24 @@ extension Tint {
 
     var name: String { rawValue.capitalized }
 }
+
+/// ⌘+ and ⌘− set the text larger and smaller while a book is open, and ⌘0 sets it back.
+struct TextSizeCommands: Commands {
+    let model: AppModel
+    @AppStorage(Typography.key, store: AppModel.defaults) private var typography = Typography()
+
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            Button("Bigger") { typography.size = min(Typography.sizes.upperBound, typography.size + 1) }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(model.reading == nil || typography.size >= Typography.sizes.upperBound)
+            Button("Smaller") { typography.size = max(Typography.sizes.lowerBound, typography.size - 1) }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(model.reading == nil || typography.size <= Typography.sizes.lowerBound)
+            Button("Actual Size") { typography.size = Typography.standardSize }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(model.reading == nil || typography.size == Typography.standardSize)
+            Divider()
+        }
+    }
+}

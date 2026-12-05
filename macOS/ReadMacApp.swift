@@ -29,6 +29,7 @@ struct ReadMacApp: App {
         // Always open the window at launch, even if it was closed last time.
         .defaultLaunchBehavior(.presented)
         .commands {
+            TextSizeCommands(model: model)
             CommandGroup(replacing: .newItem) {
                 Button("Add Books…") { model.showImporter = true }.keyboardShortcut("o", modifiers: .command)
             }

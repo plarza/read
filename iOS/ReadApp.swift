@@ -36,6 +36,8 @@ struct ReadApp: App {
                     }
                 }
         }
+        // An iPad's keyboard.
+        .commands { TextSizeCommands(model: model) }
     }
 }
 
