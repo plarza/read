@@ -46,12 +46,13 @@ struct ReaderScreen: View {
                 .overlay(alignment: .top) {
                     // On a phone or iPad the panels are sheets from the reader itself, which stays while you read: from
                     // the buttons, which go with the controls, a panel lost its source as it closed after a jump.
-                    #if os(iOS)
-                    if controls { bar(open, anchors: false).transition(.opacity.combined(with: .offset(y: -8))) }
-                    #else
-                    if controls { bar(open, anchors: true).transition(.opacity.combined(with: .offset(y: -8))) }
-                    #endif
+                    if controls { bar(open).transition(.opacity.combined(with: .offset(y: -8))) }
                 }
+                #if os(macOS)
+                // On a Mac a panel is a popover from a stand-in for its button that's always there and isn't glass:
+                // from the button itself it closed as the pointer went from the button's glass onto it.
+                .overlay(alignment: .top) { anchors(open) }
+                #endif
                 .overlay(alignment: .bottom) {
                     // One container: the pill and the slider's glass are drawn together, not each on its own.
                     // Its spacing is under the gap between them, so they never run into one shape.
@@ -160,13 +161,13 @@ struct ReaderScreen: View {
 
     // MARK: Controls
 
-    private func bar(_ open: OpenBook, anchors: Bool) -> some View {
+    private func bar(_ open: OpenBook) -> some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 10) {
                 GlassCircle("chevron.left", "Library") { model.close() }
                     .accessibilityIdentifier("reader.close")
                 Spacer(minLength: 0)
-                tools(open, anchors: anchors)
+                tools(open)
             }
         }
         .overlay {
@@ -185,33 +186,43 @@ struct ReaderScreen: View {
             .hidden()
             #endif
         }
-        #if os(macOS)
-        // Clear of the window's close, minimise and zoom buttons.
-        .padding(.leading, 72)
-        .padding(.top, 4)
-        #endif
-        .padding(.horizontal, 14)
-        .frame(height: top, alignment: .center)
-        #if os(iOS)
-        .padding(.top, 4)
-        #endif
+        .barPlacement(top)
     }
 
-    /// Contents, search, appearance and the bookmark, as one piece of glass.
-    private func tools(_ open: OpenBook, anchors: Bool) -> some View {
-        HStack(spacing: 0) {
-            tool("list.bullet", "Contents", "reader.contents") { model.panel = .contents }
-                .popover(isPresented: anchors ? showing(.contents) : .constant(false), arrowEdge: .top) {
+    #if os(macOS)
+    /// Where each panel's popover comes from: over its button, in the bar's place.
+    private func anchors(_ open: OpenBook) -> some View {
+        HStack(spacing: 10) {
+            Color.clear.frame(width: GlassCircle.size, height: GlassCircle.size)
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
+                anchor.popover(isPresented: showing(.contents), arrowEdge: .top) {
                     ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents)
                 }
-            tool("magnifyingglass", "Search", "reader.search") { model.panel = .search }
-                .popover(isPresented: anchors ? showing(.search) : .constant(false), arrowEdge: .top) {
+                anchor.popover(isPresented: showing(.search), arrowEdge: .top) {
                     BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search)
                 }
-            tool("textformat.size", "Appearance", "reader.appearance") { model.panel = .appearance }
-                .popover(isPresented: anchors ? showing(.appearance) : .constant(false), arrowEdge: .top) {
+                anchor.popover(isPresented: showing(.appearance), arrowEdge: .top) {
                     AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance)
                 }
+                anchor
+            }
+            .padding(.horizontal, 4)
+        }
+        // Clear, so a click goes through to the page or the bar. Not `allowsHitTesting(false)`: the popover would
+        // take that on, and nothing in it could be clicked.
+        .barPlacement(top)
+    }
+
+    private var anchor: some View { Color.clear.frame(width: GlassCircle.size - 2, height: GlassCircle.size) }
+    #endif
+
+    /// Contents, search, appearance and the bookmark, as one piece of glass.
+    private func tools(_ open: OpenBook) -> some View {
+        HStack(spacing: 0) {
+            tool("list.bullet", "Contents", "reader.contents") { model.panel = .contents }
+            tool("magnifyingglass", "Search", "reader.search") { model.panel = .search }
+            tool("textformat.size", "Appearance", "reader.appearance") { model.panel = .appearance }
             tool(open.bookmarked ? "bookmark.fill" : "bookmark", open.bookmarked ? "Remove Bookmark" : "Bookmark This Page", "reader.bookmark") {
                 open.toggleBookmark()
             }
@@ -411,6 +422,21 @@ struct GlassCircle: View {
 }
 
 private extension View {
+    /// The bar's place at the top of the reader.
+    func barPlacement(_ top: CGFloat) -> some View {
+        self
+            #if os(macOS)
+            // Clear of the window's close, minimise and zoom buttons.
+            .padding(.leading, 72)
+            .padding(.top, 4)
+            #endif
+            .padding(.horizontal, 14)
+            .frame(height: top, alignment: .center)
+            #if os(iOS)
+            .padding(.top, 4)
+            #endif
+    }
+
     /// A panel is a popover beside its button on a Mac or iPad, and a sheet on an iPhone.
     func presentation(_ panel: ReaderPanel) -> some View {
         self
