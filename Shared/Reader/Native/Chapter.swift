@@ -421,6 +421,12 @@ nonisolated struct ChapterBuilder {
             }
         }()
         let top = length(d["margin-top"] ?? margin(d, 0), em: em) ?? defaults.top
+        // The page's sides are the reader's: a book's own margin on its body (often on one side only) would push the
+        // text off the middle of the page.
+        guard node.name != "body" && node.name != "html" else {
+            state.gap = max(state.gap, min(max(top, 0), em * 4))
+            return
+        }
         let left = (length(d["margin-left"] ?? margin(d, 3), em: em) ?? (node.name == "blockquote" || node.name == "dd" || node.name == "figure" ? defaults.left : 0))
             + (length(d["padding-left"] ?? padding(d, 3), em: em) ?? (node.name == "ul" || node.name == "ol" ? defaults.left : 0))
         let right = (length(d["margin-right"] ?? margin(d, 1), em: em) ?? (node.name == "blockquote" ? defaults.left : 0))

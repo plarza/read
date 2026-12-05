@@ -317,6 +317,34 @@ final class ReadUITests: XCTestCase {
         app.buttons["profile.close"].tap()
     }
 
+    func testTheTextSitsInTheMiddleOfThePageWhateverTheBookSaysItsMarginsAre() {
+        open("The Lantern Road", chapter: 1)
+        turn(1)
+        let image = app.windows.firstMatch.screenshot().image
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else {
+            return XCTFail("no screenshot")
+        }
+        let width = cg.width, height = cg.height, row = cg.bytesPerRow, step = cg.bitsPerPixel / 8
+        func pixel(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let i = y * row + x * step
+            return (Int(bytes[i]), Int(bytes[i + 1]), Int(bytes[i + 2]))
+        }
+        let paper = pixel(2, height / 2)
+        func ink(_ x: Int, _ y: Int) -> Bool {
+            let p = pixel(x, y)
+            return abs(p.0 - paper.0) + abs(p.1 - paper.1) + abs(p.2 - paper.2) > 120
+        }
+        // The middle of the page, clear of the controls and the footer.
+        var first = width, last = 0
+        for y in stride(from: height / 4, to: height * 3 / 4, by: 2) {
+            for x in 0..<width where ink(x, y) { first = min(first, x); break }
+            for x in stride(from: width - 1, through: 0, by: -1) where ink(x, y) { last = max(last, x); break }
+        }
+        XCTAssertLessThan(first, last, "no text on the page")
+        let left = first, right = width - 1 - last
+        XCTAssertLessThanOrEqual(abs(left - right), width / 40, "the text is \(left) px from the left and \(right) px from the right")
+    }
+
     // MARK: Helpers
 
     /// Lets an animation finish before a tap that depends on where something is.

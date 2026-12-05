@@ -2,8 +2,9 @@
 """Writes the books the tests read into tests/fixtures: two EPUBs and a PDF, made from nothing, the same bytes
 every time. Each has words the tests look for in known places.
 
-  The Lantern Road   an EPUB 3 with a contents page, a cover, six chapters, a link between two of them, and
-                     "quillon" exactly four times, all in chapter three: its heading and three sentences
+  The Lantern Road   an EPUB 3 with a contents page, a cover, six chapters, a link between two of them,
+                     "quillon" exactly four times, all in chapter three: its heading and three sentences, and
+                     a margin on the right of its body only, as some publishers set
   Tide Tables        an EPUB 2 with no contents page, no cover, its author filed as "Okonkwo, Ada", and one
                      chapter that isn't well-formed XML
   Harbour Notes      a four-page PDF
@@ -86,7 +87,7 @@ def lantern_road():
         put(z, 'META-INF/container.xml', CONTAINER)
         put(z, 'OEBPS/content.opf', opf)
         put(z, 'OEBPS/nav.xhtml', nav)
-        put(z, 'OEBPS/style.css', 'p { margin: 0; text-indent: 1.2em; } h2 { margin: 2em 0 1em; }\n')
+        put(z, 'OEBPS/style.css', 'body { margin-right: 2.2em; } p { margin: 0; text-indent: 1.2em; } h2 { margin: 2em 0 1em; }\n')
         put(z, 'OEBPS/cover.png', png(300, 450, (36, 74, 110)), stored=True)
         for i, chapter in enumerate(chapters): put(z, 'OEBPS/chapter%d.xhtml' % (i + 1), chapter)
 
