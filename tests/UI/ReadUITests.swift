@@ -180,6 +180,44 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { self.words("Nobody in the market").isHittable }, "the match isn't on the page")
     }
 
+    func testCommandFSearchesTheLibraryAndTheOpenBookAndTypingThereNeverTurnsThePage() {
+        // In the library, the library's search field.
+        app.typeKey("f", modifierFlags: .command)
+        keyboardDetected()
+        app.typeText("cringle")
+        XCTAssertEqual(app.searchFields.firstMatch.value as? String, "cringle")
+        app.searchFields.firstMatch.buttons.firstMatch.tap()
+        XCUIDevice.shared.system.open(URL(string: "network-aza-read://reset")!)
+        wait(book("The Lantern Road"))
+
+        // In a book, its own, from the page.
+        open("The Lantern Road", chapter: 1)
+        let place = remaining + app.staticTexts["reader.progress"].label
+        app.typeKey("f", modifierFlags: .command)
+        let field = wait(app.textFields["search.field"])
+        field.typeText("quillon")
+        // A space, an arrow and Page Down are the field's, not a page turn.
+        field.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: [])
+        field.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [])
+        field.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
+        field.typeKey(XCUIKeyboardKey.pageDown.rawValue, modifierFlags: [])
+        field.typeText("nobody")
+        XCTAssertEqual(field.value as? String, "quillon nobody")
+        // Escape from XCTest never reaches an app on the Simulator, so the sheet is swiped away.
+        for _ in 0..<3 where app.textFields["search.field"].exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+            _ = poll(2) { !self.app.textFields["search.field"].exists }
+        }
+        XCTAssertFalse(app.textFields["search.field"].exists, "the search stayed")
+        XCTAssertEqual(remaining + app.staticTexts["reader.progress"].label, place, "typing turned the page")
+
+        // With the panel closed, the keys turn pages again.
+        app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: [])
+        XCTAssertTrue(poll { self.remaining + self.app.staticTexts["reader.progress"].label != place }, "space didn't turn the page")
+        app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: .shift)
+        XCTAssertTrue(poll { self.remaining + self.app.staticTexts["reader.progress"].label == place }, "shift-space didn't turn back")
+    }
+
     func testAHighlightIsMadeListedRecolouredAndRemoved() {
         open("The Lantern Road", chapter: 2)
         // A word of the body text (a full, justified line), away from the middle, where a tap brings the controls.
@@ -366,6 +404,14 @@ final class ReadUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// The first key from a hardware keyboard brings the system's "Keyboard Detected" alert: put it away.
+    private func keyboardDetected() {
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        guard alert.waitForExistence(timeout: 3) else { return }
+        alert.buttons.allElementsBoundByIndex.last?.tap()
+        _ = poll { !alert.exists }
+    }
 
     /// Lets an animation finish before a tap that depends on where something is.
     private func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.8)) }

@@ -243,6 +243,7 @@ struct BookSearchPanel: View {
             results
         }
         .onAppear { typing = true }
+        .onChange(of: model.finds) { typing = true }
         .task(id: "\(text) \(model.library.indexing)") {
             guard let found = await model.library.find(text, in: id) else { return }
             // Indexing reruns the search; the list only changes if what it found did, so a tap isn't lost to a redraw.

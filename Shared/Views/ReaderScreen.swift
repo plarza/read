@@ -89,28 +89,43 @@ struct ReaderScreen: View {
             }
         }
         .environment(\.colorScheme, colors.scheme)
+        .findShortcut(model)
         // The keyboard is for a panel's search field: the page behind it stays as it is.
         .ignoresSafeArea(.keyboard)
         .quietTint()
         #if os(iOS)
         .sheet(isPresented: showing(.contents)) {
-            if let open { ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents) }
+            if let open { ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents).closesOnEscape(model).findShortcut(model) }
         }
         .sheet(isPresented: showing(.search)) {
-            if let open { BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search) }
+            if let open { BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search).closesOnEscape(model).findShortcut(model) }
         }
         .sheet(isPresented: showing(.appearance)) {
-            AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance)
+            AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance).closesOnEscape(model).findShortcut(model)
         }
         #endif
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
-        .onKeyPress(.leftArrow) { open?.turn(-1); return .handled }
-        .onKeyPress(.rightArrow) { open?.turn(1); return .handled }
-        .onKeyPress(.space) { open?.turn(1); return .handled }
+        // A panel's keys are its own: space and the arrows are typed into its search field, or move in its list.
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .pageUp, .pageDown, .space], phases: [.down, .repeat]) { press in
+            guard model.panel == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+            let back = press.key == .leftArrow || press.key == .pageUp || (press.key == .space && press.modifiers.contains(.shift))
+            open?.turn(back ? -1 : 1)
+            return .handled
+        }
         .onKeyPress(.escape) {
-            if model.panel != nil { model.panel = nil } else if controls { controls = false } else { model.close() }
+            if model.panel != nil {
+                model.panel = nil
+            } else if let open, open.tapped != nil {
+                open.dismissTapped()
+            } else if let open, open.hasSelection {
+                open.clearSelection()
+            } else if controls {
+                controls = false
+            } else {
+                model.close()
+            }
             return .handled
         }
         #if os(iOS)
@@ -131,7 +146,12 @@ struct ReaderScreen: View {
         .onChange(of: book?.highlights) { open?.refresh() }
         .onChange(of: book?.bookmarks) { open?.refresh() }
         .onChange(of: model.arrival) { arrive() }
-        .onChange(of: model.panel) { if model.panel == nil { reveal() } }
+        // A closed panel gives the keys back to the page.
+        .onChange(of: model.panel) {
+            guard model.panel == nil else { return }
+            focused = true
+            reveal()
+        }
         .onAppear {
             focused = true
             #if DEBUG

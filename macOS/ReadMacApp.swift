@@ -30,6 +30,7 @@ struct ReadMacApp: App {
         .defaultLaunchBehavior(.presented)
         .commands {
             TextSizeCommands(model: model)
+            FindCommands(model: model)
             CommandGroup(replacing: .newItem) {
                 Button("Add Books…") { model.showImporter = true }.keyboardShortcut("o", modifiers: .command)
             }

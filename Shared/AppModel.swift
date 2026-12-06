@@ -33,6 +33,8 @@ final class AppModel {
     var panel: ReaderPanel?
     /// What went wrong adding a file, said once.
     var problem: Problem?
+    /// Counts ⌘F presses, so a search field that's already showing takes the keyboard again.
+    var finds = 0
 
     /// A place to open a book at, other than where it was left.
     enum Arrival: Equatable {
@@ -90,6 +92,12 @@ final class AppModel {
     func open(_ book: Book, at arrival: Arrival? = nil) {
         self.arrival = arrival
         Self.instantly { reading = book.id }
+    }
+
+    /// ⌘F: the open book's search, or the library's.
+    func find() {
+        if reading != nil { panel = .search } else { searching = true }
+        finds += 1
     }
 
     func close() {

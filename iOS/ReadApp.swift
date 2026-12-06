@@ -64,6 +64,7 @@ struct RootView: View {
                 }
                 .searchable(text: $model.query, isPresented: $model.searching, prompt: "Titles, authors and words inside")
         }
+        .findShortcut(model)
         .quietTint()
         .sheet(isPresented: $model.showProfile) { ProfileView().environment(model) }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in
