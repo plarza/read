@@ -127,6 +127,7 @@ final class EPUBReader {
         look = Self.look(typography, colors, language: language)
         starts = epub.publication.starts
         progress = book.progress
+        library.reader = self
         #if DEBUG || BENCH
         Bench.reader = self
         Bench.event("made")
@@ -385,9 +386,11 @@ final class EPUBReader {
         shown = true
         selection = nil
         tapped = nil
-        if case .anchor(let cfi) = target, CFI.chapter(of: cfi) == chapter {
+        if case .anchor(let cfi) = target, CFI.chapter(of: cfi) == chapter, let text {
             anchor = cfi
-            measure()
+            // How far through is where the words are, not where this screen's page happens to start: the same
+            // place reads the same on every device.
+            measure(from: offset(for: target, in: text))
         } else {
             take()
         }
@@ -450,13 +453,13 @@ final class EPUBReader {
         guard let chapter = text else { return }
         let start: Int = paging ? (paged?.pages[safe: pageNumber]?.range.location ?? 0) : scrollTop
         anchor = chapter.position(start).map { CFI.point(chapter: chapter.index, $0) } ?? "epubcfi(/6/\((chapter.index + 1) * 2)!/4)"
-        measure()
+        measure(from: start)
     }
 
-    /// How far through the chapter the page is, how much of it one page is, and its first words.
-    private func measure() {
+    /// How far through the chapter the place is (from the character it starts at), how much of it one page is,
+    /// and its first words.
+    private func measure(from start: Int) {
         guard let chapter = text else { return }
-        let start: Int = paging ? (paged?.pages[safe: pageNumber]?.range.location ?? 0) : scrollTop
         let words = chapter.words as NSString
         let from = min(start, words.length)
         self.words = words.substring(with: NSRange(location: from, length: min(400, words.length - from)))
@@ -743,7 +746,9 @@ final class EPUBReader {
         let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
         let atEnd = atEnd
         library.keepPlace(id) { book in
-            book.place.set(place)
+            // Still at the same words (opened there, laid out again, followed from another device): the place
+            // stands as it was set, so it never reads newer than a place another device moved on to since.
+            if book.place.value?.anchor != place.anchor { book.place.set(place) }
             // Reaching the last page finishes a book. Going back doesn't unfinish it.
             if atEnd { book.finished.set(true) }
         }
@@ -752,6 +757,15 @@ final class EPUBReader {
     /// Sets an observed value only when it's different: setting it at all redraws every view that reads it.
     private func set<Value: Equatable>(_ key: ReferenceWritableKeyPath<EPUBReader, Value>, _ value: Value) {
         if self[keyPath: key] != value { self[keyPath: key] = value }
+    }
+}
+
+extension EPUBReader: PlaceFollower {
+    /// Another device read on (or back): the page goes there, unless the slider is in hand.
+    func follow(_ place: Place) {
+        guard place.anchor != anchor, !scrubbing else { return }
+        if Self.traces { Log.note("reader: another device read to \(place.progress)") }
+        open(place)
     }
 }
 

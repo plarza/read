@@ -51,6 +51,12 @@ nonisolated struct Storage: Sendable {
     }
 }
 
+/// A book open for reading, which goes where another device read to.
+protocol PlaceFollower: AnyObject {
+    var id: String { get }
+    func follow(_ place: Place)
+}
+
 /// The books on this device and everything said about them. Views read it; changes are saved as they're made and
 /// handed to sync.
 @Observable
@@ -70,6 +76,8 @@ final class Library {
     @ObservationIgnored var changed: () -> Void = {}
     /// Called after the place in a book moves, to send it before long.
     @ObservationIgnored var read: () -> Void = {}
+    /// The book open in the reader: it goes to a place another device read to.
+    @ObservationIgnored weak var reader: PlaceFollower?
 
     init(storage: Storage) {
         #if DEBUG || BENCH
@@ -245,8 +253,10 @@ final class Library {
         let merged = records[remote.id].map { $0.merged(remote) } ?? remote
         guard merged != records[remote.id] else { return false }
         let wasShown = records[remote.id].map { !$0.removed.value } ?? false
+        let movedFrom = records[remote.id]?.place.value
         records[remote.id] = merged
         save(merged)
+        if let reader, reader.id == remote.id, let place = merged.place.value, place != movedFrom { reader.follow(place) }
         if wasShown, merged.removed.value { discard(remote.id) }
         return true
     }

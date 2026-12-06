@@ -7,13 +7,18 @@ nonisolated struct Stamped<Value: Codable & Sendable & Equatable>: Codable, Send
 
     init(_ value: Value, at time: Date = .now) {
         self.value = value
-        self.time = time
+        self.time = Self.stored(time)
     }
 
     mutating func set(_ value: Value, at time: Date = .now) {
         guard value != self.value else { return }
         self.value = value
-        self.time = max(time, self.time.addingTimeInterval(0.001))
+        self.time = Self.stored(max(time, self.time.addingTimeInterval(0.001)))
+    }
+
+    /// In whole milliseconds, as a record keeps it: the same value read back from another device is the same.
+    private static func stored(_ time: Date) -> Date {
+        Date(timeIntervalSince1970: (time.timeIntervalSince1970 * 1000).rounded() / 1000)
     }
 
     func merged(_ other: Self) -> Self { other.time > time ? other : self }

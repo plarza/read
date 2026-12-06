@@ -214,6 +214,68 @@ import Testing
         #expect(Details.title("Nineteen Eighty-Four (1984)", fallback: "") == "Nineteen Eighty-Four (1984)")
     }
 
+    @Test func aPlaceReadsTheSameOnAPhoneAndAMacAndOpeningItNeverMovesIt() async throws {
+        let phone = Device(records, files), mac = Device(records, files)
+        let book = try await phone.add("The Lantern Road.epub")
+        let reading = try phone.open(book.id, size: CGSize(width: 390, height: 760))
+        await Self.until { reading.settled }
+        for _ in 0..<5 {
+            reading.turn(1)
+            await Self.until { reading.settled }
+        }
+        let place = try #require(phone.library.book(book.id)?.place)
+        try await phone.sync()
+        try await mac.sync()
+
+        // A bigger page starts somewhere else: the place is still the same words, at the same number.
+        let other = try mac.open(book.id, size: CGSize(width: 1180, height: 820))
+        await Self.until { other.settled }
+        #expect(other.anchor == place.value?.anchor)
+        #expect(abs(other.progress - (place.value?.progress ?? -1)) < 0.000001)
+        #expect(mac.library.book(book.id)?.place == place)
+        try await mac.sync()
+        try await phone.sync()
+        #expect(phone.library.book(book.id)?.place == place)
+    }
+
+    @Test func aBookOpenOnOneDeviceGoesWhereAnotherReadTo() async throws {
+        let phone = Device(records, files), mac = Device(records, files)
+        let book = try await phone.add("The Lantern Road.epub")
+        try await phone.sync()
+        try await mac.sync()
+        let left = try mac.open(book.id, size: CGSize(width: 1180, height: 820))
+        await Self.until { left.settled }
+        left.turn(1)
+        await Self.until { left.settled }
+        try await mac.sync()
+
+        try await phone.sync()
+        let reading = try phone.open(book.id, size: CGSize(width: 390, height: 760))
+        await Self.until { reading.settled }
+        for _ in 0..<8 {
+            reading.turn(1)
+            await Self.until { reading.settled }
+        }
+        let read = try #require(phone.library.book(book.id)?.place.value)
+        try await phone.sync()
+
+        // The Mac, left open behind, takes the phone's place and goes there; it doesn't send its own back.
+        try await mac.sync()
+        await Self.until { left.settled && left.anchor == read.anchor }
+        #expect(left.anchor == read.anchor)
+        left.resize(CGSize(width: 900, height: 700))
+        await Self.until { left.settled }
+        try await mac.sync()
+        try await phone.sync()
+        #expect(phone.library.book(book.id)?.place.value == read)
+        #expect(mac.library.book(book.id)?.place.value == read)
+    }
+
+    /// Waits for the reader, ten seconds at most.
+    private static func until(_ done: () -> Bool) async {
+        for _ in 0..<1000 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
     private static func highlight(_ id: String, _ tint: Tint) -> Highlight {
         Highlight(id: id, anchor: "epubcfi(/6/6!/4/4,/1:0,/1:12)", text: "The quillon", tint: tint, progress: 0.35, made: .now, changed: .now)
     }
@@ -242,6 +304,15 @@ final class Device {
     @discardableResult
     func add(_ name: String) async throws -> Book {
         try await library.add(Self.fixture(name))
+    }
+
+    /// The book open in a reader whose pages are this size, in the standard type.
+    func open(_ id: String, size: CGSize) throws -> EPUBReader {
+        let book = try #require(library.book(id))
+        let file = try #require(library.file(book))
+        let reader = try EPUBReader(book: book, file: file, library: library, typography: Typography(), colors: .white)
+        reader.resize(size)
+        return reader
     }
 
     @discardableResult

@@ -66,6 +66,7 @@ final class PDFReader {
         contents = lines
         pageIndex = Self.page(of: book.place.value?.anchor) ?? Int((book.place.value?.progress ?? 0) * Double(max(0, document.pageCount - 1)))
         pageIndex = min(max(0, pageIndex), document.pageCount - 1)
+        library.reader = self
     }
 
     isolated deinit {
@@ -416,3 +417,11 @@ extension PDFPages.Coordinator: UIGestureRecognizerDelegate {
     nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 #endif
+
+extension PDFReader: PlaceFollower {
+    /// Another device read on (or back): the page goes there, unless the slider is in hand.
+    func follow(_ place: Place) {
+        guard place.anchor != "page:\(pageIndex)", !scrubbing else { return }
+        if let page = Self.page(of: place.anchor) { go(page: page) } else { go(progress: place.progress) }
+    }
+}
