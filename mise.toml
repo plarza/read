@@ -1,0 +1,181 @@
+# Every way Read is built, tested, timed and shipped: `mise run <task>` (`mise tasks` lists them).
+# The tools come from here too, pinned.
+min_version = "2026.11.0"
+
+[tools]
+xcodegen = "2.49.0"
+
+[env]
+SIMULATOR = "Read Tests"
+ASC_KEY_ID = "JH8H9T3AN9"
+ASC_ISSUER_ID = "570b1823-77bf-407c-b0a6-8b4c726f5741"
+
+[tasks.project]
+description = "Read.xcodeproj from project.yml"
+# --use-cache skips it when neither the spec nor the files it lists changed.
+run = "xcodegen generate --use-cache --quiet"
+
+[tasks.fixtures]
+description = "The three books the UI tests read, in tests/fixtures"
+sources = ["tests/make-fixtures.py"]
+outputs = { auto = true }
+run = "python3 tests/make-fixtures.py >/dev/null"
+
+[tasks.simulator]
+description = "Boots the \"Read Tests\" simulator, made on the newest iOS and iPhone Pro if it's missing"
+shell = "bash -euo pipefail -c"
+run = '''
+udid() { xcrun simctl list devices available -j | python3 -c 'import json, os, sys
+print(next((d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"] == os.environ["SIMULATOR"]), ""))'; }
+sim=$(udid)
+if [[ -z $sim ]]; then
+  read -r runtime type < <(xcrun simctl list runtimes available -j | python3 -c 'import json, sys
+for r in reversed([r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"]):
+    phones = [t["identifier"] for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone" and "Pro" in t["name"] and "Max" not in t["name"]]
+    if phones: print(r["identifier"], phones[0]); break')
+  xcrun simctl create "$SIMULATOR" "$type" "$runtime" >/dev/null
+fi
+xcrun simctl bootstatus "$SIMULATOR" -b >/dev/null
+'''
+
+[tasks."build:tests"]
+description = "The iPhone app and its test bundles for the simulator, into build/"
+depends = ["project"]
+# Built only when something they're made from changed.
+sources = ["project.yml", "Shared/**/*", "iOS/**/*", "tests/Sync/**/*", "tests/UI/**/*"]
+outputs = ["build/Build/Products/Debug-iphonesimulator/ReadUITests-Runner.app/Info.plist"]
+run = "xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 -quiet build-for-testing"
+
+[tasks.test]
+description = "Sync tests in process and UI tests end to end on the simulator, or the ones named: mise run test testSearchInsideABookListsEveryMatchAndGoesToOne"
+depends = ["build:tests", "fixtures", "simulator"]
+shell = "bash -euo pipefail -c"
+usage = 'arg "[test]..." var=#true help="UI tests to run, by name"'
+run = '''
+# A booted simulator is a whole iOS left running: about a tenth of a core, for as long as it's up.
+trap 'xcrun simctl shutdown "$SIMULATOR" >/dev/null 2>&1 || true' EXIT
+# Every run starts from a fresh install: nothing a previous run (or you) did carries over.
+xcrun simctl uninstall "$SIMULATOR" network.aza.read 2>/dev/null || true
+only=()
+for name in ${usage_test:-}; do only+=("-only-testing:ReadUITests/ReadUITests/$name"); done
+# One run at a time across every checkout, on one simulator with no clones; never on this Mac's own screen.
+lockf -t 1800 /tmp/read-ui-tests.lock taskpolicy -c utility \
+  xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination "platform=iOS Simulator,name=$SIMULATOR" \
+  -derivedDataPath build -parallel-testing-enabled NO -collect-test-diagnostics never \
+  -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300 \
+  -quiet test-without-building "${only[@]}"
+'''
+
+[tasks."install:mac"]
+description = "A Release build of the Mac app, in /Applications"
+depends = ["project"]
+run = [
+  "xcodebuild -project Read.xcodeproj -scheme Read-macOS -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build -allowProvisioningUpdates -quiet build",
+  "rm -rf /Applications/Read.app && ditto build/Build/Products/Release/Read.app /Applications/Read.app",
+]
+
+[tasks.testflight]
+description = "A Release build of the iPhone app, uploaded to TestFlight"
+depends = ["project"]
+shell = "bash -euo pipefail -c"
+run = '''
+# Exporting, Xcode's rsync starts another from the PATH, and only Apple's understands it: any other fails the
+# export ("Copy failed").
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+auth=(-allowProvisioningUpdates -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
+  -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+rm -rf build/Read.xcarchive build/testflight
+# Each upload needs a higher build number than the last: the time, in UTC.
+xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath build/Read.xcarchive CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" "${auth[@]}" -quiet archive
+xcodebuild -exportArchive -archivePath build/Read.xcarchive -exportOptionsPlist release/TestFlight.plist \
+  -exportPath build/testflight "${auth[@]}"
+'''
+
+[tasks.deploy]
+description = "The Mac app in /Applications, and the iPhone's on TestFlight"
+depends = ["install:mac", "testflight"]
+
+[tasks.import-readest]
+description = "Copies this Mac's Readest library into Read's; safe to run again. Extra args go to read-import (--cloud <json>, --fixes <json>, --replace <hash>=<file>, --dry-run)"
+depends = ["project"]
+shell = "bash -euo pipefail -c"
+run = '''
+xcodebuild -project Read.xcodeproj -scheme read-import -configuration Release -derivedDataPath build -quiet build
+exec build/Build/Products/Release/read-import "$HOME/Library/Application Support/com.bilingify.readest/Readest"
+'''
+
+[tasks.bench]
+description = "Times search, opening, pages, the slider, launch, CPU and memory in a Release build on the simulator with this Mac's library, as JSON: mise run bench build/after.json"
+depends = ["project", "simulator"]
+shell = "bash -euo pipefail -c"
+usage = '''
+arg "[out]" default="build/bench.json" help="Where the JSON goes"
+flag "--keep-sim" help="Leave the simulator up, to time a second run on a warm one"
+'''
+run = '''
+out=$usage_out
+library="$HOME/Library/Application Support/network.aza.read"
+[[ -d $library/records ]] || { echo "no library at $library to time with" >&2; exit 1; }
+[[ ${usage_keep_sim:-} == true ]] || trap 'xcrun simctl shutdown "$SIMULATOR" >/dev/null 2>&1 || true' EXIT
+xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination "platform=iOS Simulator,name=$SIMULATOR" \
+  -derivedDataPath build/bench 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=BENCH' -quiet build
+xcrun simctl terminate "$SIMULATOR" network.aza.read 2>/dev/null || true
+xcrun simctl install "$SIMULATOR" build/bench/Build/Products/Release-iphonesimulator/Read.app
+data=$(xcrun simctl get_app_container "$SIMULATOR" network.aza.read data)
+root="$data/Library/Application Support/network.aza.read"
+# The library as on this Mac, never signed in, with no search index or old results.
+rm -rf "$root" "$data/Library/Caches/network.aza.read"
+mkdir -p "$data/Library/Application Support"
+cp -R "$library" "$data/Library/Application Support/"
+rm -f "$root/sync.json"
+# Runs the app until the bench ends it, ten minutes at most.
+launch() {
+  SIMCTL_CHILD_READ_BENCH=$1 timeout 600 xcrun simctl launch --console-pty --terminate-running-process "$SIMULATOR" \
+    network.aza.read -signInAnswered YES >/dev/null 2>&1 || true
+}
+launch 1
+cp "$root/bench.json" "$out.full"
+# Launched again a few times, the index already built, for a steadier launch time.
+for i in 1 2 3 4 5; do
+  launch launch
+  cp "$root/bench-launch.json" "$out.launch$i"
+done
+python3 - "$out" "$out.full" "$out".launch* <<'PY'
+import json, sys
+out, full, launches = sys.argv[1], json.load(open(sys.argv[2])), sys.argv[3:]
+runs = [json.load(open(p)) for p in launches]
+for key in {k for r in runs for k in r if k != "notes"}:
+    times = sorted(r[key]["median"] for r in runs if key in r)
+    full[key] = {"median": times[len(times) // 2], "p95": times[-1], "min": times[0], "n": len(times)}
+json.dump(full, open(out, "w"), indent=2, sort_keys=True)
+print(f"{'metric':52} {'median':>10} {'p95':>10} {'n':>4}")
+for k, v in sorted(full.items()):
+    if k != "notes": print(f"{k:52} {v['median']:10.1f} {v['p95']:10.1f} {v['n']:4}")
+print(full["notes"])
+PY
+rm -f "$out.full" "$out".launch*
+'''
+
+[tasks."bench:compare"]
+description = "Two bench runs side by side, as a Markdown table: mise run bench:compare build/before.json build/after.json"
+usage = '''
+arg "<before>"
+arg "<after>"
+'''
+run = '''
+python3 - "$usage_before" "$usage_after" <<'PY'
+import json, sys
+before, after = (json.load(open(p)) for p in sys.argv[1:3])
+print("| What | Before (median / p95) | After (median / p95) | Change |")
+print("|---|---|---|---|")
+for key in sorted(set(before) | set(after)):
+    if key == "notes": continue
+    b, a = before.get(key), after.get(key)
+    cell = lambda r: "—" if r is None else (f"{r['median']:.0f}" if "pages shown" in key else f"{r['median']:.1f} / {r['p95']:.1f} ms")
+    change = ""
+    if b and a and "pages shown" not in key and a["median"] > 0:
+        change = f"{b['median'] / a['median']:.1f}× faster" if b["median"] >= a["median"] else f"{a['median'] / b['median']:.1f}× slower"
+    print(f"| {key} | {cell(b)} | {cell(a)} | {change} |")
+PY
+'''

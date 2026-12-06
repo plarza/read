@@ -129,7 +129,7 @@ targets:
         BUNDLE_LOADER: $(TEST_HOST)
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
-  # Copies a Readest library into Read's (scripts/import-readest.sh).
+  # Copies a Readest library into Read's (mise run import-readest).
   read-import:
     type: tool
     platform: macOS

@@ -3,7 +3,7 @@ import Foundation
 import QuartzCore
 
 /// `READ_BENCH=1` times what a reader waits for, on the library that's loaded, and writes it to `bench.json` in
-/// the library folder; `READ_BENCH=launch` times only the launch. `scripts/bench.sh` runs both and prints a table.
+/// the library folder; `READ_BENCH=launch` times only the launch. `mise run bench` runs both and prints a table.
 /// Not in App Store builds: only Debug, and Release built with `BENCH`.
 @MainActor
 enum Bench {
@@ -330,7 +330,7 @@ enum Bench {
         let data = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data()
         try? data.write(to: library.storage.root.appending(path: mode == "launch" ? "bench-launch.json" : "bench.json"))
         Log.note("bench: done")
-        // scripts/bench.sh waits for the app to end.
+        // `mise run bench` waits for the app to end.
         exit(0)
     }
 

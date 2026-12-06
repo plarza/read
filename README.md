@@ -24,16 +24,16 @@ An EPUB is opened in place (`Zip`, `EPUB`) and set by Read's own engine (`Shared
 
 ## Develop
 
-Needs Xcode 27 and XcodeGen.
+Needs Xcode 27 and [mise](https://mise.jdx.dev), which brings the pinned XcodeGen. `mise tasks` lists every task.
 
 | Task | Command |
 |---|---|
-| Open the project | `xcodegen generate && open Read.xcodeproj` |
-| Sync tests and UI tests on the Simulator | `scripts/test.sh` |
-| Install on this Mac and send the iPhone build to TestFlight | `scripts/deploy.sh` |
-| Send to TestFlight only | `scripts/testflight.sh` |
-| Copy this Mac's Readest library in | `scripts/import-readest.sh` |
-| Time search, opening, pages, the slider, launch, CPU and memory (Release, Simulator, this Mac's library) | `scripts/bench.sh out.json`, then `scripts/bench-compare.py before.json after.json` |
+| Open the project | `mise run project && open Read.xcodeproj` |
+| Sync tests and UI tests on the Simulator | `mise run test`, or `mise run test <test name>…` |
+| Install on this Mac and send the iPhone build to TestFlight | `mise run deploy` |
+| Send to TestFlight only | `mise run testflight` |
+| Copy this Mac's Readest library in | `mise run import-readest` |
+| Time search, opening, pages, the slider, launch, CPU and memory (Release, Simulator, this Mac's library) | `mise run bench out.json`, then `mise run bench:compare before.json after.json` |
 | Build the Read node | `cd node && cargo build --release` |
 
 The node runs on azalab-1 from this repository's flake (`nixosModules.default`, settings `READ_QUOTA`, `READ_QUOTAS`, `READ_MAX_TOTAL`).
