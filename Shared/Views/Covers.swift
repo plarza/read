@@ -10,13 +10,14 @@ final class Covers {
 
     /// Heights decoded at, in pixels: a cover is decoded at the first that's at least as tall as it's shown, so
     /// the sizes a library uses share a handful of images.
-    private static let heights = [180, 360, 720, 1440]
+    private static let heights = [180, 360, 480, 640, 960, 1440]
 
     private let cache = NSCache<NSString, CGImage>()
 
     private init() {
-        // About 40 MB of decoded covers, then the least recently used go.
-        cache.totalCostLimit = 40 << 20
+        // About 128 MB of decoded covers (a library of a few hundred, at the size a grid shows them), then the
+        // least recently used go: scrolling back never decodes a cover again.
+        cache.totalCostLimit = 128 << 20
     }
 
     static func height(for points: CGFloat, scale: CGFloat) -> Int {

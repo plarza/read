@@ -102,9 +102,12 @@ struct LibraryView: View {
                                 SectionTitle(title: heading) {
                                     Text(shown.count == 1 ? "1 book" : "\(shown.count) books")
                                 }
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cell, maximum: Self.cell * 1.4), spacing: Self.spacing, alignment: .top)],
-                                          spacing: 28) {
-                                    ForEach(shown) { book in cell(book) }
+                                // One glass pass for every badge, not one each.
+                                GlassEffectContainer {
+                                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cell, maximum: Self.cell * 1.4), spacing: Self.spacing, alignment: .top)],
+                                              spacing: 28) {
+                                        ForEach(shown) { book in cell(book) }
+                                    }
                                 }
                             }
                             .padding(.horizontal, Self.gutter)
@@ -120,6 +123,11 @@ struct LibraryView: View {
             let files = urls.filter(\.isFileURL)
             model.add(files)
             return !files.isEmpty
+        }
+        .confirmationDialog("Remove “\(removing?.title.value ?? "")”?", item: $removing, titleVisibility: .visible) { book in
+            Button("Remove from Library", role: .destructive) { model.library.remove(book.id) }
+        } message: { _ in
+            Text("It's removed from all your devices, with its highlights and bookmarks.")
         }
         .sheet(item: Binding(get: { details.flatMap { model.library.book($0) } }, set: { details = $0?.id })) { book in
             BookDetails(id: book.id).environment(model)
@@ -190,13 +198,6 @@ struct LibraryView: View {
                 Button("Remove from Library", systemImage: "trash", role: .destructive) { removing = book }
             } preview: {
                 CoverView(book: book).frame(width: 220).padding(1).environment(model)
-            }
-            // From the book itself, so it points at the book you're removing.
-            .confirmationDialog("Remove “\(book.title.value)”?", isPresented: Binding(get: { removing?.id == book.id }, set: { if !$0 { removing = nil } }),
-                                titleVisibility: .visible) {
-                Button("Remove from Library", role: .destructive) { model.library.remove(book.id) }
-            } message: {
-                Text("It's removed from all your devices, with its highlights and bookmarks.")
             }
     }
 
@@ -415,8 +416,15 @@ struct CoverView: View {
                     .clipShape(.rect(cornerRadius: Design.cover))
                     .allowsHitTesting(false)
             }
-            .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 5)
+            // Cast by a plain rounded rectangle behind the cover, not by the cover and everything on it: a shadow
+            // of a shape is drawn from its outline, where a shadow of a whole view is worked out again from its
+            // pixels every frame it moves, which is every frame of a scroll.
+            .background {
+                RoundedRectangle(cornerRadius: Design.cover)
+                    .fill(.black)
+                    .shadow(color: .black.opacity(0.16), radius: 1, y: 1)
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 5)
+            }
     }
 
     /// A stand-in cover in a colour that's always the same for the same book.
