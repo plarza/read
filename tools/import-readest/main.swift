@@ -273,6 +273,8 @@ for entry in entries.sorted(by: { (text($0["title"]) ?? "") < (text($1["title"])
 print(report.joined(separator: "\n"))
 print("\n\(copied) copied, \(changed) updated, \(same) unchanged, \(failed) left behind; \(highlights) highlights and \(bookmarks) bookmarks\(options.dryRun ? " (dry run: nothing written)" : "")")
 if !options.dryRun {
+    // The library writes a second after a change; this run ends sooner.
+    library.flush()
     print("Reading the books for search…")
     await library.reindex()
     print("Library: \(storage.root.path)")
