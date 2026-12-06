@@ -548,7 +548,7 @@ final class EPUBReader {
     private func relayout() {
         guard let size else { return }
         let geometry = Geometry(size: size, margin: typography.margin, textSize: typography.size, paged: paging,
-                                spread: typography.spread)
+                                spread: typography.spread, measure: typography.width)
         if geometry != self.geometry {
             self.geometry = geometry
             laid.removeAll()

@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 
 /// Where the text goes on screen: a page is the window's width, split into one or two columns (two only if `spread`). A column is never
-/// wider than a comfortable line (about 70 characters); what's left over goes to the margins, so a wide window
-/// centres the text.
+/// wider than the reader's width (`measure`, in ems of the text's size; infinite runs it to the margins); what's left over goes to the
+/// margins, so a wide window centres the text.
 nonisolated struct Geometry: Equatable, Sendable {
     var width: CGFloat
     var height: CGFloat
@@ -13,12 +13,13 @@ nonisolated struct Geometry: Equatable, Sendable {
     var top: CGFloat
     var bottom: CGFloat
 
-    init(size: CGSize, margin: CGFloat, textSize: CGFloat, paged: Bool, spread: Bool = true) {
+    init(size: CGSize, margin: CGFloat, textSize: CGFloat, paged: Bool, spread: Bool = true,
+         measure ems: Double = Typography.standardWidth) {
         width = size.width.rounded(.down)
         height = size.height.rounded(.down)
         let m = (min(margin, width * 0.2)).rounded()
-        let measure = (textSize * 34).rounded()
-        columns = paged && spread && width >= max(880, measure * 1.6) ? 2 : 1
+        let measure = ems.isFinite ? (textSize * ems).rounded() : .infinity
+        columns = paged && spread && width >= max(880, min(measure, textSize * 34) * 1.6) ? 2 : 1
         column = min(((width - CGFloat(columns) * m * 2) / CGFloat(columns)).rounded(.down), measure)
         gap = (width / CGFloat(columns) - column).rounded(.down)
         top = 10

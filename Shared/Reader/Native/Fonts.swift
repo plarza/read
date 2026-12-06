@@ -125,12 +125,8 @@ nonisolated final class BookFonts: @unchecked Sendable {
             return serif
         case .newYork: return serif
         case .sanFrancisco: return system
-        case .iowan: return named("Iowan Old Style") ?? serif
-        case .charter: return named("Charter") ?? serif
-        case .palatino: return named("Palatino") ?? serif
-        case .georgia: return named("Georgia") ?? serif
-        case .athelas: return named("Athelas") ?? serif
-        case .avenir: return named("Avenir Next") ?? system
+        case .rounded: return system.withDesign(.rounded) ?? system
+        default: return key.face.family.flatMap(named) ?? (key.face.sans ? system : serif)
         }
     }
 }

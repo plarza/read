@@ -252,16 +252,36 @@ final class ReadUITests: XCTestCase {
         app.buttons["reader.appearance"].tap()
         // Each typeface lays the chapter out afresh; going through several and back mustn't walk the place
         // anywhere, as each relayout once did, a few lines back each time.
-        for face in ["avenir", "georgia", "palatino", "sanFrancisco", "charter", "newYork", "iowan", "original"] {
+        wait(app.buttons["appearance.typeface"]).tap()
+        for face in ["avenir", "georgia", "baskerville", "sanFrancisco", "rounded", "didot", "seravek", "iowan", "original"] {
             wait(app.buttons["face.\(face)"]).tap()
             settle()
         }
         XCTAssertTrue(poll { self.remaining == place }, "after the typefaces, \(remaining), was \(place)")
+        app.buttons["appearance.back"].tap()
         let larger = app.buttons["appearance.larger"], smaller = app.buttons["appearance.smaller"]
         for _ in 0..<4 { larger.tap(); settle() }
         for _ in 0..<4 { smaller.tap(); settle() }
         XCTAssertTrue(poll { self.remaining == place }, "after the sizes, \(remaining), was \(place)")
         XCTAssertEqual(app.staticTexts["reader.progress"].label, progress)
+    }
+
+    func testANarrowerWidthMakesMorePagesAndFullMakesFewer() {
+        open("The Lantern Road", chapter: 5)
+        turn(1)
+        controls()
+        app.buttons["reader.appearance"].tap()
+        // The narrowest margins, so the width is what narrows the text, not the margins.
+        wait(app.sliders["appearance.margin"]).adjust(toNormalizedSliderPosition: 0)
+        settle()
+        let full = left
+        let width = app.sliders["appearance.width"]
+        width.adjust(toNormalizedSliderPosition: 0)
+        XCTAssertTrue(poll { self.left > full }, "\(left) pages left at the narrowest width, \(full) at the margins")
+        XCTAssertEqual(width.value as? String, "32")
+        width.adjust(toNormalizedSliderPosition: 1)
+        XCTAssertEqual(width.value as? String, "Full")
+        XCTAssertTrue(poll { self.left == full }, "\(left) pages left at full width, was \(full)")
     }
 
     func testALinkGoesToItsPlaceAndBackReturns() {

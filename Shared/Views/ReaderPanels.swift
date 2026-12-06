@@ -377,38 +377,56 @@ struct Snippet: View {
     }
 }
 
-/// How the book is set: pages or a scroll, size, paper, typeface, spacing, margins.
+/// How the book is set: pages or a scroll, paper, typeface, size, spacing, margins and width. The typefaces are a
+/// page of their own.
 struct AppearancePanel: View {
     @Binding var typography: Typography
     /// A PDF's pages are its own; only pages or a scroll applies.
     let pdf: Bool
     @Environment(\.colorScheme) private var scheme
+    @State private var choosingFace = false
 
     var body: some View {
         #if os(iOS)
-        ScrollView { content }.scrollBounceBehavior(.basedOnSize)
+        ScrollView { page }.scrollBounceBehavior(.basedOnSize)
         #else
-        content
+        page
         #endif
     }
 
-    private var content: some View {
+    private var page: some View {
+        Group {
+            if choosingFace {
+                faces.transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                settings.transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .quietTint()
+        .padding(Design.margin)
+        #if os(iOS)
+        .padding(.top, 8)
+        #endif
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .clipped()
+    }
+
+    private func show(faces: Bool) {
+        withAnimation(Design.spring) { choosingFace = faces }
+    }
+
+    // MARK: Settings
+
+    private var settings: some View {
         VStack(alignment: .leading, spacing: Design.section) {
             Tabs(options: [(Typography.Mode.pages, "Pages"), (.scroll, "Scroll")], selection: $typography.mode, identifier: "appearance.mode")
             if !pdf {
-                size
                 papers
-                faces
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionTitle("Line Spacing")
-                    Tabs(options: Self.leadings.map { ($0.value, $0.name) }, selection: nearest($typography.leading, Self.leadings.map(\.value)),
-                         identifier: "appearance.leading")
-                }
-                VStack(alignment: .leading, spacing: 10) {
-                    SectionTitle("Margins")
-                    Tabs(options: Self.margins.map { ($0.value, $0.name) }, selection: nearest($typography.margin, Self.margins.map(\.value)),
-                         identifier: "appearance.margin")
-                }
+                typeface
+                size
+                stepped("Line Spacing", Self.leadings, $typography.leading, "appearance.leading") { $0.formatted(.number.precision(.fractionLength(1...2))) }
+                stepped("Margins", Self.margins, $typography.margin, "appearance.margin") { "\(Int($0))" }
+                stepped("Width", Self.widths, $typography.width, "appearance.width") { $0.isFinite ? "\(Int($0 * 2))" : "Full" }
                 VStack(spacing: 0) {
                     if typography.mode == .pages, Self.spreads {
                         switchRow("Two Pages", $typography.spread, "appearance.spread")
@@ -421,12 +439,6 @@ struct AppearancePanel: View {
                 .panel(glass: false)
             }
         }
-        .quietTint()
-        .padding(Design.margin)
-        #if os(iOS)
-        .padding(.top, 8)
-        #endif
-        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     private func switchRow(_ title: String, _ on: Binding<Bool>, _ identifier: String) -> some View {
@@ -436,6 +448,8 @@ struct AppearancePanel: View {
             Toggle(title, isOn: on)
                 .labelsHidden()
                 .toggleStyle(.switch)
+                // The text's colour, but never white: a white track hides the switch's white knob.
+                .tint(scheme == .dark ? Color(white: 0.5) : .primary)
                 #if os(macOS)
                 .controlSize(.small)
                 #endif
@@ -444,33 +458,67 @@ struct AppearancePanel: View {
         .frame(minHeight: Design.row)
     }
 
+    private var typeface: some View {
+        Button { show(faces: true) } label: {
+            HStack {
+                Text("Typeface").foregroundStyle(.primary)
+                Spacer(minLength: 12)
+                Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .frame(minHeight: Design.row)
+            .padding(.horizontal, 14)
+            .background(.fill.quaternary, in: .rect(cornerRadius: Design.panel))
+            .contentShape(.rect(cornerRadius: Design.panel))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityIdentifier("appearance.typeface")
+    }
+
+    // MARK: Stepped sliders
+
+    /// A slider that stops only at `values`, its name above and the value it's at across from it.
+    private func stepped(_ title: String, _ values: [Double], _ value: Binding<Double>, _ identifier: String,
+                         leading: some View = EmptyView(), trailing: some View = EmptyView(),
+                         shown: @escaping (Double) -> String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionTitle(title, shown(values[Self.index(of: value.wrappedValue, in: values)]))
+            HStack(spacing: 10) {
+                leading
+                Slider(value: Binding(get: { Double(Self.index(of: value.wrappedValue, in: values)) },
+                                      set: { value.wrappedValue = values[min(max(Int($0.rounded()), 0), values.count - 1)] }),
+                       in: 0...Double(values.count - 1), step: 1) {
+                    Text(title)
+                } tick: { SliderTick($0) }
+                    .labelsHidden()
+                    .accessibilityValue(shown(values[Self.index(of: value.wrappedValue, in: values)]))
+                    .accessibilityIdentifier(identifier)
+                trailing
+            }
+        }
+    }
+
+    /// The step nearest a stored value; full width is the last.
+    static func index(of value: Double, in values: [Double]) -> Int {
+        guard value.isFinite else { return values.lastIndex { !$0.isFinite } ?? values.count - 1 }
+        return values.indices.min { abs(values[$0] - value) < abs(values[$1] - value) } ?? 0
+    }
+
     // MARK: Size
 
     private var size: some View {
-        HStack(spacing: 0) {
-            step("Smaller text", "appearance.smaller", font: .system(size: 14, weight: .medium, design: .serif)) {
-                typography.size = max(Typography.sizes.lowerBound, typography.size - 1)
-            }
-            Rectangle().fill(.separator).frame(width: 1, height: 18)
-            Text("\(Int(typography.size))")
-                .font(.system(.subheadline, design: .rounded).weight(.semibold))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .frame(width: 44)
-                .accessibilityIdentifier("appearance.size")
-            Rectangle().fill(.separator).frame(width: 1, height: 18)
-            step("Larger text", "appearance.larger", font: .system(size: 21, weight: .medium, design: .serif)) {
-                typography.size = min(Typography.sizes.upperBound, typography.size + 1)
-            }
-        }
-        .frame(height: Tabs<Int>.height + 4)
-        .background(.fill.tertiary, in: .capsule)
-        .animation(.snappy(duration: 0.2), value: typography.size)
+        stepped("Size", Self.sizes, $typography.size, "appearance.size",
+                leading: step("Smaller text", "appearance.smaller", font: .system(size: 14, weight: .medium, design: .serif)) {
+                    typography.size = max(Typography.sizes.lowerBound, typography.size - 1)
+                },
+                trailing: step("Larger text", "appearance.larger", font: .system(size: 21, weight: .medium, design: .serif)) {
+                    typography.size = min(Typography.sizes.upperBound, typography.size + 1)
+                }) { "\(Int($0))" }
     }
 
     private func step(_ label: String, _ identifier: String, font: Font, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text("A").font(font).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+            Text("A").font(font).frame(width: 22, height: 28).contentShape(.rect)
         }
         .buttonStyle(PressStyle())
         .buttonRepeatBehavior(.enabled)
@@ -524,11 +572,21 @@ struct AppearancePanel: View {
         }
     }
 
-    // MARK: Typeface
+    // MARK: Typefaces
 
     private var faces: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Typeface")
+        VStack(alignment: .leading, spacing: 14) {
+            Button { show(faces: false) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                    Text("Typeface").font(.headline)
+                }
+                .frame(minHeight: Tabs<Int>.height)
+                .contentShape(.rect)
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Back")
+            .accessibilityIdentifier("appearance.back")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(Face.allCases) { face in
                     let chosen = typography.face == face
@@ -563,19 +621,14 @@ struct AppearancePanel: View {
     static let spreads = UIDevice.current.userInterfaceIdiom == .pad
     #endif
 
-    // MARK: Spacing
+    // MARK: Steps
 
-    static let leadings: [(value: Double, name: String)] = [(1.3, "Tight"), (1.5, "Normal"), (1.75, "Loose")]
-
+    static let sizes = Array(stride(from: Typography.sizes.lowerBound, through: Typography.sizes.upperBound, by: 1))
+    static let leadings = [1.2, 1.3, 1.4, 1.5, 1.65, 1.8, 2]
     #if os(macOS)
-    static let margins: [(value: Double, name: String)] = [(32, "Narrow"), (64, "Normal"), (120, "Wide")]
+    static let margins: [Double] = [16, 24, 32, 48, 64, 88, 120, 160]
     #else
-    static let margins: [(value: Double, name: String)] = [(14, "Narrow"), (26, "Normal"), (44, "Wide")]
+    static let margins: [Double] = [6, 10, 14, 20, 26, 34, 44]
     #endif
-
-    /// A stored number shown as the nearest of a few choices.
-    private func nearest(_ value: Binding<Double>, _ choices: [Double]) -> Binding<Double> {
-        Binding(get: { choices.min { abs($0 - value.wrappedValue) < abs($1 - value.wrappedValue) } ?? value.wrappedValue },
-                set: { value.wrappedValue = $0 })
-    }
+    static let widths = [16, 20, 24, 28, 34, 40, 48, 60, Typography.full]
 }

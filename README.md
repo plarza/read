@@ -9,7 +9,7 @@ Read is an ebook reader for iPhone, iPad and Mac, in SwiftUI with Liquid Glass. 
 
 - **EPUB and PDF**, including EPUB 2 and 3, books with broken markup, and publishers' scrambled fonts.
 - **Pages or a scroll.** Tap the sides, swipe, or use the arrow keys and space bar to turn pages; one or two columns by the window's width.
-- **Type and paper:** nine typefaces, size, line spacing, margins, justification, hyphenation; Auto, White, Sepia, Grey and Black paper.
+- **Type and paper:** twenty-one typefaces, size, line spacing, margins, width, justification, hyphenation; Auto, White, Sepia, Grey and Black paper.
 - **Contents**, from the book's own contents page or, when it has none, its chapters' headings. Links between chapters, with a way back.
 - **Highlights** in five colours: select text, pick a colour; tap one to recolour or remove it. Listed per book.
 - **Bookmarks**, listed per book.

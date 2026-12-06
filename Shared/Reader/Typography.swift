@@ -11,6 +11,8 @@ nonisolated struct Typography: Equatable, Sendable {
     var leading = 1.5
     /// The space either side of the text.
     var margin = Typography.standardMargin
+    /// The widest the text runs, in ems of its size; `full` runs it to the margins.
+    var width = Typography.standardWidth
     var justify = true
     var hyphens = true
     var paper = Paper.auto
@@ -25,20 +27,22 @@ nonisolated struct Typography: Equatable, Sendable {
     static let standardMargin = 26.0
     #endif
     static let sizes = 12.0...36.0
+    static let standardWidth = 34.0
+    static let full = Double.infinity
     static let key = "typography"
 
     /// Field by field. Without this, being `RawRepresentable` makes `==` compare the stored JSON, which isn't
     /// written the same way twice, so equal settings looked changed and the book was laid out again for nothing.
     static func == (a: Typography, b: Typography) -> Bool {
         a.mode == b.mode && a.face == b.face && a.size == b.size && a.leading == b.leading && a.margin == b.margin
-            && a.justify == b.justify && a.hyphens == b.hyphens && a.paper == b.paper && a.spread == b.spread
+            && a.width == b.width && a.justify == b.justify && a.hyphens == b.hyphens && a.paper == b.paper && a.spread == b.spread
     }
 }
 
 /// `@AppStorage` keeps it as JSON. Settings saved before a field existed read as that field's default.
 extension Typography: RawRepresentable {
     private struct Stored: Codable {
-        var mode: Mode?, face: Face?, size: Double?, leading: Double?, margin: Double?, justify: Bool?, hyphens: Bool?, paper: Paper?, spread: Bool?
+        var mode: Mode?, face: Face?, size: Double?, leading: Double?, margin: Double?, width: Double?, justify: Bool?, hyphens: Bool?, paper: Paper?, spread: Bool?
     }
 
     init?(rawValue: String) {
@@ -49,6 +53,8 @@ extension Typography: RawRepresentable {
         size = stored.size ?? size
         leading = stored.leading ?? leading
         margin = stored.margin ?? margin
+        // JSON has no infinity: full is kept as 0.
+        width = stored.width.map { $0 > 0 ? $0 : Self.full } ?? width
         justify = stored.justify ?? justify
         hyphens = stored.hyphens ?? hyphens
         paper = stored.paper ?? paper
@@ -56,7 +62,8 @@ extension Typography: RawRepresentable {
     }
 
     var rawValue: String {
-        let stored = Stored(mode: mode, face: face, size: size, leading: leading, margin: margin, justify: justify,
+        let stored = Stored(mode: mode, face: face, size: size, leading: leading, margin: margin,
+                            width: width.isFinite ? width : 0, justify: justify,
                             hyphens: hyphens, paper: paper, spread: spread)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -66,7 +73,8 @@ extension Typography: RawRepresentable {
 
 /// The typeface a book is read in. Each is on every iPhone and Mac.
 nonisolated enum Face: String, Codable, Sendable, CaseIterable, Identifiable {
-    case original, newYork, iowan, charter, palatino, georgia, athelas, sanFrancisco, avenir
+    case original, newYork, iowan, charter, palatino, georgia, athelas, baskerville, hoefler, cochin, didot, bodoni, times
+    case sanFrancisco, rounded, avenir, seravek, optima, gillSans, futura, helvetica
 
     var id: String { rawValue }
 
@@ -74,42 +82,54 @@ nonisolated enum Face: String, Codable, Sendable, CaseIterable, Identifiable {
         switch self {
         case .original: "Original"
         case .newYork: "New York"
+        case .sanFrancisco: "San Francisco"
+        case .rounded: "SF Rounded"
         case .iowan: "Iowan"
+        case .hoefler: "Hoefler"
+        case .bodoni: "Bodoni"
+        case .times: "Times"
+        default: family ?? rawValue
+        }
+    }
+
+    /// The installed family, or nil for the system's own faces and the book's.
+    var family: String? {
+        switch self {
+        case .original, .newYork, .sanFrancisco, .rounded: nil
+        case .iowan: "Iowan Old Style"
         case .charter: "Charter"
         case .palatino: "Palatino"
         case .georgia: "Georgia"
         case .athelas: "Athelas"
-        case .sanFrancisco: "San Francisco"
+        case .baskerville: "Baskerville"
+        case .hoefler: "Hoefler Text"
+        case .cochin: "Cochin"
+        case .didot: "Didot"
+        case .bodoni: "Bodoni 72"
+        case .times: "Times New Roman"
         case .avenir: "Avenir Next"
+        case .seravek: "Seravek"
+        case .optima: "Optima"
+        case .gillSans: "Gill Sans"
+        case .futura: "Futura"
+        case .helvetica: "Helvetica Neue"
         }
     }
 
-    /// The CSS family, or nil to leave the book's own.
-    var css: String? {
+    var sans: Bool {
         switch self {
-        case .original: nil
-        case .newYork: "ui-serif, 'New York', Georgia, serif"
-        case .iowan: "'Iowan Old Style', ui-serif, serif"
-        case .charter: "Charter, ui-serif, serif"
-        case .palatino: "Palatino, ui-serif, serif"
-        case .georgia: "Georgia, ui-serif, serif"
-        case .athelas: "Athelas, ui-serif, serif"
-        case .sanFrancisco: "ui-sans-serif, -apple-system, system-ui, sans-serif"
-        case .avenir: "'Avenir Next', ui-sans-serif, sans-serif"
+        case .sanFrancisco, .rounded, .avenir, .seravek, .optima, .gillSans, .futura, .helvetica: true
+        default: false
         }
     }
 
     /// The same face for the picker's sample.
     func font(size: CGFloat) -> Font {
-        switch self {
-        case .original, .newYork: .system(size: size, design: .serif)
-        case .iowan: .custom("Iowan Old Style", size: size)
-        case .charter: .custom("Charter", size: size)
-        case .palatino: .custom("Palatino", size: size)
-        case .georgia: .custom("Georgia", size: size)
-        case .athelas: .custom("Athelas", size: size)
+        if let family { return .custom(family, size: size) }
+        return switch self {
         case .sanFrancisco: .system(size: size)
-        case .avenir: .custom("Avenir Next", size: size)
+        case .rounded: .system(size: size, design: .rounded)
+        default: .system(size: size, design: .serif)
         }
     }
 }
