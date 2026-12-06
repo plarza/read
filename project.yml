@@ -27,6 +27,10 @@ settings:
 targets:
   Read-iOS:
     type: application
+    preBuildScripts:
+      - name: Icons
+        script: "$SRCROOT/scripts/icons.sh"
+        basedOnDependencyAnalysis: false
     platform: iOS
     sources:
       - path: Shared
@@ -76,6 +80,10 @@ targets:
           - applinks:read.aza.network
   Read-macOS:
     type: application
+    preBuildScripts:
+      - name: Icons
+        script: "$SRCROOT/scripts/icons.sh"
+        basedOnDependencyAnalysis: false
     platform: macOS
     sources:
       - path: Shared
