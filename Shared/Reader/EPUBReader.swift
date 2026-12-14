@@ -54,6 +54,10 @@ final class EPUBReader {
     /// The page showing within the chapter, from 0, and how many the chapter has.
     private(set) var pageNumber = 0
     private(set) var pageCount = 1
+    /// The contents line the place is under: chapters that share a file are told apart by where each starts.
+    private(set) var lineTitle: (chapter: Int, title: String?)?
+    /// Where the next contents line in the same file starts; nil when the line runs to the file's end.
+    @ObservationIgnored private var lineEnd: Int?
     /// How far through the whole book, from 0 to 1.
     private(set) var progress = 0.0
     /// False until the first page is laid out.
@@ -114,7 +118,7 @@ final class EPUBReader {
         return OpenBook.Line(id: entry.id, title: entry.title, level: entry.level, progress: starts.indices.contains(chapter) ? starts[chapter] : 0)
     }
     /// `READ_TRACE=1` logs every place the reader reports.
-    static let traces = ProcessInfo.processInfo.environment["READ_TRACE"] == "1" || UserDefaults.standard.bool(forKey: "readTrace")
+    static let traces = LaunchSettings.environment["READ_TRACE"] == "1" || UserDefaults.standard.bool(forKey: "readTrace")
 
     init(book: Book, file: URL, library: Library, typography: Typography, colors: PaperColors) throws {
         id = book.id
@@ -453,7 +457,18 @@ final class EPUBReader {
         guard let chapter = text else { return }
         let start: Int = paging ? (paged?.pages[safe: pageNumber]?.range.location ?? 0) : scrollTop
         anchor = chapter.position(start).map { CFI.point(chapter: chapter.index, $0) } ?? "epubcfi(/6/\((chapter.index + 1) * 2)!/4)"
+        line(at: start, in: chapter)
         measure(from: start)
+    }
+
+    /// The contents line `start` falls under, and where the next one in the same file starts.
+    private func line(at start: Int, in chapter: Chapter) {
+        let lines = publication.contents
+            .filter { publication.chapter(path: $0.path) == chapter.index }
+            .map { (entry: $0, at: $0.fragment.flatMap(chapter.offset(id:)) ?? 0) }
+        // Before the file's first line (or in a file with none), the place is still under the line before.
+        lineTitle = (chapter.index, lines.last { $0.at <= start }?.entry.title ?? title(of: lines.isEmpty ? chapter.index : chapter.index - 1))
+        lineEnd = lines.first { $0.at > start }?.at
     }
 
     /// How far through the chapter the place is (from the character it starts at), how much of it one page is,
@@ -561,10 +576,24 @@ final class EPUBReader {
     // MARK: Contents
 
     func title(of chapter: Int) -> String? { publication.entry(chapter: chapter)?.title }
-    var chapterTitle: String? { title(of: chapter) }
+    var chapterTitle: String? {
+        if let lineTitle, lineTitle.chapter == chapter { return lineTitle.title }
+        // Until the chapter is laid out, which of a file's lines the place is under isn't known.
+        let lines = publication.contents.filter { publication.chapter(path: $0.path) == chapter }
+        return lines.count > 1 ? nil : title(of: chapter)
+    }
 
-    /// How many pages (or screens of a scroll) are left in the chapter.
+    /// How many pages (or screens of a scroll) are left in the chapter: to the next contents line, where
+    /// chapters share a file.
     var pagesLeft: Int {
+        guard let end = lineEnd, let text, text.index == chapter else { return pagesLeftInFile }
+        if paging, let paged { return max(0, paged.page(of: max(0, end - 1)) - pageNumber) }
+        let to = Double(end) / Double(max(1, text.length))
+        return max(0, Int(((to - fraction) / max(span, 0.0001)).rounded()) - 1)
+    }
+
+    /// How many pages (or screens of a scroll) are left in the file the chapter is in.
+    var pagesLeftInFile: Int {
         if paging { return max(0, pageCount - 1 - pageNumber) }
         return max(0, Int(((1 - fraction) / max(span, 0.0001)).rounded()) - 1)
     }

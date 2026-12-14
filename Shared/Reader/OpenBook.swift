@@ -113,7 +113,7 @@ enum OpenBook {
         switch self {
         case .epub(let r):
             if let progress { return r.page(at: progress) }
-            return r.shown ? (max(0, r.pageCount - 1 - r.pagesLeft), r.pageCount) : nil
+            return r.shown ? (max(0, r.pageCount - 1 - r.pagesLeftInFile), r.pageCount) : nil
         case .pdf(let r):
             return (progress.map { r.page(at: $0) } ?? r.pageIndex, r.pageCount)
         }
