@@ -156,7 +156,7 @@ struct ReaderScreen: View {
             focused = true
             #if DEBUG
             // Screenshots: `READ_CONTROLS=1` shows the controls, `READ_PANEL=contents|search|appearance` opens a panel.
-            let environment = ProcessInfo.processInfo.environment
+            let environment = LaunchSettings.environment
             if environment["READ_CONTROLS"] == "1" || environment["READ_PANEL"] != nil { controls = true }
             if let panel = environment["READ_PANEL"].flatMap(ReaderPanel.init(rawValue:)) {
                 Task {

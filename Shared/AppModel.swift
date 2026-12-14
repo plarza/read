@@ -50,10 +50,10 @@ final class AppModel {
 
     static let types: [UTType] = [.epub, .pdf]
     /// UI tests and screenshots launch with `READ_TESTING=1`: nothing animates.
-    static let isTesting = ProcessInfo.processInfo.environment["READ_TESTING"] == "1"
+    static let isTesting = LaunchSettings.environment["READ_TESTING"] == "1"
     /// Settings. A run on another library folder (tests, screenshots) keeps its own, never the real ones.
     static let defaults: UserDefaults = {
-        let environment = ProcessInfo.processInfo.environment
+        let environment = LaunchSettings.environment
         guard isTesting || environment["READ_LIBRARY"] != nil else { return .standard }
         let defaults = UserDefaults(suiteName: "network.aza.read.testing") ?? .standard
         if isTesting { defaults.removePersistentDomain(forName: "network.aza.read.testing") }
@@ -67,7 +67,7 @@ final class AppModel {
         #endif
         #if DEBUG
         // Tests and screenshots: `READ_ADD` names files (or folders of them) to add at launch, `READ_OPEN` a title to open.
-        let environment = ProcessInfo.processInfo.environment
+        let environment = LaunchSettings.environment
         guard environment["READ_ADD"] != nil || environment["READ_OPEN"] != nil else { return }
         Task {
             for path in (environment["READ_ADD"] ?? "").split(separator: ":") {

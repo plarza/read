@@ -41,8 +41,8 @@ final class AccountSync {
 
     func start() {
         // A run on another library folder (tests, screenshots) must never write to the real account.
-        guard !started, ProcessInfo.processInfo.environment["READ_LIBRARY"] == nil,
-              ProcessInfo.processInfo.environment["READ_TESTING"] != "1" else { return }
+        guard !started, LaunchSettings.environment["READ_LIBRARY"] == nil,
+              LaunchSettings.environment["READ_TESTING"] != "1" else { return }
         started = true
         library.changed = { [weak self] in self?.runSoon() }
         library.read = { [weak self] in self?.runLater() }

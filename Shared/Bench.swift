@@ -7,7 +7,7 @@ import QuartzCore
 /// Not in App Store builds: only Debug, and Release built with `BENCH`.
 @MainActor
 enum Bench {
-    static let mode = ProcessInfo.processInfo.environment["READ_BENCH"]
+    static let mode = LaunchSettings.environment["READ_BENCH"]
     static var on: Bool { mode != nil }
 
     /// The book open in the reader.

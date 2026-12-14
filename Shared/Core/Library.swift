@@ -15,7 +15,7 @@ nonisolated struct Storage: Sendable {
 
     /// `READ_LIBRARY` names another folder, for tests and screenshots.
     static let standard: Storage = {
-        let environment = ProcessInfo.processInfo.environment
+        let environment = LaunchSettings.environment
         if let path = environment["READ_LIBRARY"] {
             let root = URL(fileURLWithPath: path)
             return Storage(root: root, caches: root.appending(path: "caches"))

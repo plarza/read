@@ -139,7 +139,7 @@ struct LibraryView: View {
         #if DEBUG
         .task {
             // Screenshots: `READ_DETAILS=<title>` opens a book's details.
-            guard let title = ProcessInfo.processInfo.environment["READ_DETAILS"] else { return }
+            guard let title = LaunchSettings.environment["READ_DETAILS"] else { return }
             try? await Task.sleep(for: .seconds(1))
             details = model.library.books.first { $0.title.value.localizedCaseInsensitiveContains(title) }?.id
         }

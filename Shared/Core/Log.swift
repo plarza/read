@@ -5,7 +5,7 @@ import os
 nonisolated enum Log {
     private static let logger = Logger(subsystem: "network.aza.read", category: "app")
 
-    private static let echo = ProcessInfo.processInfo.environment["READ_TRACE"] == "1"
+    private static let echo = LaunchSettings.environment["READ_TRACE"] == "1"
 
     static func note(_ message: String) {
         logger.notice("\(message, privacy: .public)")
