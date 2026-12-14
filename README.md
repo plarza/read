@@ -25,15 +25,16 @@ mise run import-readest     # copy this Mac's Readest library in
    is named by its file's SHA-256. PDFs open in PDFKit.
 2. **Set.** [Read's own engine](Shared/Reader/Native/) parses each chapter with libxml2, styles
    it with the book's CSS under the reader's settings, and breaks it into lines with Core Text,
-   hyphenated and justified, then into pages. Selection, Look Up and Translate are the system's.
+   hyphenated and justified, then into pages: no WebKit or TextKit, and nothing hybrid. Selection, Look Up and Translate are the system's.
 3. **Mark.** The place, highlights and bookmarks are EPUB CFIs, so the book's markup is never
-   changed. Search is SQLite FTS5.
+   changed, and every build still reads the ones older builds wrote. Search is SQLite FTS5.
 4. **Sync.** Each book's record is JSON that merges field by field, later edit winning, and
    syncs as AzaKit sync data ([`Shared/Sync`](Shared/Sync/)). Files go by hash to the
    [Read node](node/) at `read.aza.network`.
 5. **Kindle.** The [KOReader plugin](kindle/plugin/azaread.koplugin/) signs in with aza by QR
    code and syncs through `readsync` ([`kindle/helper`](kindle/helper/)), which converts Read's
-   CFIs to crengine's XPointers and back.
+   CFIs to crengine's XPointers and back. The Kindle, a Paperwhite 3, runs KOReader only, on
+   firmware 5.16.2.1.1, never updated past it.
 
 ## Build and test
 
@@ -49,7 +50,7 @@ mise run testflight              # iPhone build to TestFlight
 (cd node && cargo build --release)
 mise run kindle:build            # readsync into the KOReader plugin
 mise run kindle:install          # onto the Kindle over USB, or SSH to $KINDLE
-mise run kindle:check            # CFI and XPointer against crengine (Docker)
+mise run kindle:check            # CFI and XPointer against crengine (Docker): after any CFI or Markup change
 ```
 
 The node runs on azalab-1 from this repository's flake (`nixosModules.default`).
