@@ -1,39 +1,55 @@
-<div align="center">
-  <img src="Shared/Assets.xcassets/Icon.imageset/icon.png" width="128" alt="">
-  <h1>Read</h1>
-</div>
+<p align="center"><img src="Shared/Assets.xcassets/Icon.imageset/icon.png" width="112" height="112" alt="Read"></p>
 
-Read is an ebook reader for iPhone, iPad and Mac, in SwiftUI with Liquid Glass. It reads EPUB and PDF, and with an aza account your books, where you are in each, your highlights, bookmarks and shelves are on every device.
+<h1 align="center">Read</h1>
 
-## Features
+<p align="center">An EPUB and PDF reader for iPhone, iPad and Mac.</p>
 
-- **EPUB and PDF**, including EPUB 2 and 3, books with broken markup, and publishers' scrambled fonts.
-- **Pages or a scroll.** Tap the sides, swipe, or use the arrow keys and space bar to turn pages; one or two columns by the window's width.
-- **Type and paper:** twenty-one typefaces, size, line spacing, margins, width, justification, hyphenation; Auto, White, Sepia, Grey and Black paper.
-- **Contents**, from the book's own contents page or, when it has none, its chapters' headings. Links between chapters, with a way back.
-- **Highlights** in five colours: select text, pick a colour; tap one to recolour or remove it. Listed per book.
-- **Bookmarks**, listed per book.
-- **Search** inside a book, and across every book from the library's search field: titles, authors and the words inside.
-- **Library** sorted by recently read, title, author or date added; filtered by Reading, Finished or your own **shelves**.
-- **Details:** correct a book's title, author or cover; mark it finished.
-- **Sign in with aza** to sync everything above. The system's Look Up works on any selection.
+<p align="center"><img src="docs/showcase.webp" alt="Read on Mac and iPhone"></p>
 
-## How it works
+Open a book and read it in pages or as a scroll, in the typeface, size and paper you like.
+Highlight in five colours, bookmark, search inside a book or across the library, and sort books
+onto shelves. Sign in with aza and your books, your place in each, highlights, bookmarks and
+shelves are on every device, including a jailbroken Kindle running KOReader.
 
-An EPUB is opened in place (`Zip`, `EPUB`) and set by Read's own engine (`Shared/Reader/Native`): each chapter's markup is read with libxml2, styled by the book's CSS under the reader's choices and set as text, then broken into lines on every core with Core Text (hyphenated where a line would end loose, justified by word spacing) and stacked into pages. Pages are drawn by `Surface`, whose selection, Look Up and Translate are the system's own. The place, highlights and bookmarks are EPUB CFIs, so the book's own markup is never changed. PDFs open in PDFKit. Every book is named by its file's SHA-256; its record (details, place, highlights, bookmarks, shelves) is JSON that merges field by field, the later word winning, and syncs as AzaKit sync data. The files go to the Read node at `read.aza.network` (`node/`), which signs in with aza and keeps files by hash. Search is SQLite FTS5.
+## Run
 
-## Develop
+```sh
+mise run project && open Read.xcodeproj
+mise run deploy             # Mac app into /Applications, iPhone app to TestFlight
+mise run import-readest     # copy this Mac's Readest library in
+```
 
-Needs Xcode 27 and [mise](https://mise.jdx.dev), which brings the pinned XcodeGen. `mise tasks` lists every task.
+## How a book gets to the page
 
-| Task | Command |
-|---|---|
-| Open the project | `mise run project && open Read.xcodeproj` |
-| Sync tests and UI tests on the Simulator | `mise run test`, or `mise run test <test name>…` |
-| Install on this Mac and send the iPhone build to TestFlight | `mise run deploy` |
-| Send to TestFlight only | `mise run testflight` |
-| Copy this Mac's Readest library in | `mise run import-readest` |
-| Time search, opening, pages, the slider, launch, CPU and memory (Release, Simulator, this Mac's library) | `mise run bench out.json`, then `mise run bench:compare before.json after.json` |
-| Build the Read node | `cd node && cargo build --release` |
+1. **Open.** An EPUB is read in place from its zip ([`Shared/Core`](Shared/Core/)). Every book
+   is named by its file's SHA-256. PDFs open in PDFKit.
+2. **Set.** [Read's own engine](Shared/Reader/Native/) parses each chapter with libxml2, styles
+   it with the book's CSS under the reader's settings, and breaks it into lines with Core Text,
+   hyphenated and justified, then into pages. Selection, Look Up and Translate are the system's.
+3. **Mark.** The place, highlights and bookmarks are EPUB CFIs, so the book's markup is never
+   changed. Search is SQLite FTS5.
+4. **Sync.** Each book's record is JSON that merges field by field, later edit winning, and
+   syncs as AzaKit sync data ([`Shared/Sync`](Shared/Sync/)). Files go by hash to the
+   [Read node](node/) at `read.aza.network`.
+5. **Kindle.** The [KOReader plugin](kindle/plugin/azaread.koplugin/) signs in with aza by QR
+   code and syncs through `readsync` ([`kindle/helper`](kindle/helper/)), which converts Read's
+   CFIs to crengine's XPointers and back.
 
-The node runs on azalab-1 from this repository's flake (`nixosModules.default`, settings `READ_QUOTA`, `READ_QUOTAS`, `READ_MAX_TOTAL`).
+## Build and test
+
+Needs Xcode 27 and [mise](https://mise.jdx.dev), which brings the pinned XcodeGen.
+`mise tasks` lists every task.
+
+```sh
+mise run test                    # sync tests and UI tests on the simulator
+mise run test <test name>        # just the named tests
+mise run bench build/after.json  # Release timings with this Mac's library
+mise run bench:compare build/before.json build/after.json
+mise run testflight              # iPhone build to TestFlight
+(cd node && cargo build --release)
+mise run kindle:build            # readsync into the KOReader plugin
+mise run kindle:install          # onto the Kindle over USB, or SSH to $KINDLE
+mise run kindle:check            # CFI and XPointer against crengine (Docker)
+```
+
+The node runs on azalab-1 from this repository's flake (`nixosModules.default`).
