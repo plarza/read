@@ -72,7 +72,9 @@ final class AppModel {
             for path in (environment["READ_ADD"] ?? "").split(separator: ":") {
                 let url = URL(fileURLWithPath: String(path))
                 let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil))?.sorted { $0.path < $1.path } ?? [url]
-                for file in files where ["epub", "pdf"].contains(file.pathExtension.lowercased()) { _ = try? await library.add(file) }
+                for file in files where ["epub", "pdf"].contains(file.pathExtension.lowercased()) {
+                    do { try await library.add(file) } catch { problem = Problem(title: "Couldn't add the book", message: "\(file.lastPathComponent): \(error.localizedDescription)") }
+                }
             }
             // `READ_OPEN_AFTER` waits that many seconds first, as someone choosing a book would.
             if let wait = environment["READ_OPEN_AFTER"].flatMap(Double.init) { try? await Task.sleep(for: .seconds(wait)) }

@@ -27,6 +27,38 @@ final class Pictures: XCTestCase {
     }
     private func book(_ title: String) -> XCUIElement { see("book.\(title)", 40) }
 
+    /// Nothing yet, a file that isn't a book, and the largest text a person is likely to use.
+    func testEmptyBrokenAndLarge() throws {
+        let bad = URL(filePath: NSTemporaryDirectory()).appending(path: "bad-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
+        try Data("A letter, not a book.".utf8).write(to: bad.appending(path: "Letter.epub"))
+        app.launchEnvironment = ["READ_LIBRARY": bad.path + "/library"]
+        app.launchPastSignIn()
+        see("library.add.first")
+        shot("empty")
+        app.terminate()
+        app.launchEnvironment["READ_ADD"] = bad.path + "/Letter.epub"
+        app.launch()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        shot("cannot-add")
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launchEnvironment = ["READ_LIBRARY": bad.path + "/large", "READ_ADD": ProcessInfo.processInfo.environment["READ_BOOKS"]!]
+        app.launch()
+        book("The Lantern Road").tap()
+        see("reader.remaining")
+        for _ in 0..<4 { tap(0.95, 0.5) }
+        shot("large-page")
+        tap(0.5, 0.45)
+        shot("large-controls")
+        see("reader.contents").tap()
+        shot("large-contents")
+        app.swipeDown(velocity: .fast)
+        if !app.buttons["reader.close"].waitForExistence(timeout: 3) { tap(0.5, 0.45) }
+        see("reader.close").tap()
+        shot("large-library")
+    }
+
     func testPictures() throws {
         let library = NSTemporaryDirectory() + "read-pictures-\(UUID().uuidString)"
         app.launchEnvironment = ["READ_LIBRARY": library, "READ_ADD": ProcessInfo.processInfo.environment["READ_BOOKS"]!]

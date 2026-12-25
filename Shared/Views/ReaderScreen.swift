@@ -318,7 +318,7 @@ struct ReaderScreen: View {
         GeometryReader { proxy in
             let size = proxy.size
             // Five colours, and for a highlight that's there the way to remove it.
-            let width: CGFloat = open?.tapped == nil ? 240 : 299, height: CGFloat = 52, gap: CGFloat = 28
+            let width: CGFloat = open?.tapped == nil ? 240 : 349, height: CGFloat = 52, gap: CGFloat = 28
             if let rect, rect != .zero {
                 // The page starts under the header; the rect is in the page's own coordinates.
                 let below = top + rect.maxY + gap
@@ -366,12 +366,19 @@ struct ReaderScreen: View {
                 }
                 if let tapped {
                     Rectangle().fill(.separator).frame(width: 1, height: 22).padding(.horizontal, 4)
-                    Button("Remove Highlight", systemImage: "trash") { open.remove(highlight: tapped) }
-                        .labelStyle(.iconOnly)
-                        .font(.system(size: 16, weight: .medium))
-                        .buttonStyle(PressStyle())
-                        .frame(width: 44, height: 44)
-                        .accessibilityIdentifier("highlight.remove")
+                    Group {
+                        Button("Copy", systemImage: "doc.on.doc") {
+                            copy(book?.highlights.first { $0.id == tapped }?.text ?? "")
+                            open.dismissTapped()
+                        }
+                        .accessibilityIdentifier("highlight.copy")
+                        Button("Remove Highlight", systemImage: "trash") { open.remove(highlight: tapped) }
+                            .accessibilityIdentifier("highlight.remove")
+                    }
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 16, weight: .medium))
+                    .buttonStyle(PressStyle())
+                    .frame(width: 44, height: 44)
                 }
             }
             .padding(.horizontal, 8)
@@ -383,6 +390,15 @@ struct ReaderScreen: View {
             .transition(.scale(scale: 0.92).combined(with: .opacity))
             .sensoryFeedback(.selection, trigger: current)
         }
+    }
+
+    private func copy(_ words: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = words
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(words, forType: .string)
+        #endif
     }
 
     private func unopened(_ title: String, _ symbol: String, _ message: String) -> some View {
