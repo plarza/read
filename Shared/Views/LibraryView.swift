@@ -74,6 +74,9 @@ struct LibraryView: View {
         Group {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 LibrarySearch(query: query)
+            } else if all.isEmpty, model.library.importing {
+                // The first start of this version, for as long as it takes to read in what the last one kept.
+                ProgressView("Bringing your library over…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if all.isEmpty {
                 ContentUnavailableView {
                     Text("No Books")
