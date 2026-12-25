@@ -1,0 +1,31 @@
+[package]
+name = "read-kindle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "readsync"
+path = "src/main.rs"
+
+[dependencies]
+aza = { git = "https://github.com/plarza/protocol", rev = "9748e5b9b76ea55849a6016f46a90e6f11188c44", features = ["client"] }
+anyhow = "1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.23"
+tokio = { version = "1", features = ["rt", "macros", "time", "fs"] }
+roxmltree = "0.21"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+html5ever = "0.40"
+markup5ever_rcdom = "0.40.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -8,3 +8,5 @@ macOS/Read.entitlements
 node/target/
 .DS_Store
 tests/fixtures/
+kindle/helper/target/
+kindle/plugin/azaread.koplugin/readsync

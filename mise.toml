@@ -179,3 +179,46 @@ for key in sorted(set(before) | set(after)):
     print(f"| {key} | {cell(b)} | {cell(a)} | {change} |")
 PY
 '''
+
+[tasks."kindle:build"]
+description = "readsync for the Kindle (ARMv7, soft float, static), into the KOReader plugin"
+dir = "kindle/helper"
+run = '''
+cargo zigbuild --release --target armv7-unknown-linux-musleabi
+cp target/armv7-unknown-linux-musleabi/release/readsync ../plugin/azaread.koplugin/readsync
+'''
+
+[tasks."kindle:install"]
+description = "The KOReader plugin onto the Kindle: over USB when it's mounted, else over SSH to $KINDLE (KOReader's SSH server)"
+depends = ["kindle:build"]
+shell = "bash -euo pipefail -c"
+run = '''
+src=kindle/plugin/azaread.koplugin
+if [[ -d /Volumes/Kindle/koreader ]]; then
+  rsync -a --delete "$src/" /Volumes/Kindle/koreader/plugins/azaread.koplugin/
+else
+  rsync -a --delete -e "ssh -p 2222" "$src/" "root@${KINDLE:?set KINDLE to its address}:/mnt/us/koreader/plugins/azaread.koplugin/"
+fi
+'''
+
+[tasks."kindle:check"]
+description = "XPointer <-> CFI against crengine itself, on every 7th word of this Mac's Read library (Docker, about 5 minutes)"
+dir = "kindle"
+shell = "bash -euo pipefail -c"
+run = '''
+work=${TMPDIR:-/tmp}/read-kindle-check
+lib="$HOME/Library/Application Support/network.aza.read/files"
+mkdir -p "$work/words"
+if [[ ! -x $work/ko/lib/koreader/luajit ]]; then
+  mkdir -p "$work/ko"
+  curl -sL https://github.com/koreader/koreader/releases/download/v2026.07.1/koreader-linux-arm64-v2026.07.1.tar.xz | tar xJ -C "$work/ko"
+fi
+(cd helper && cargo build --release)
+for f in "$lib"/*; do
+  id=$(basename "$f")
+  [[ $(head -c 2 "$f") == PK ]] || continue
+  [[ -s $work/words/$id.tsv ]] || docker run --rm --platform linux/arm64 -v "$work/ko/lib/koreader:/ko" -v "$PWD/tools:/t" -v "$lib:/books:ro" -w /ko debian:trixie-slim \
+    ./luajit /t/crengine-words.lua "/books/$id" 400000 2>/dev/null | awk 'NR%7==1' > "$work/words/$id.tsv"
+  echo "$id $(helper/target/release/readsync check "$f" "$work/words/$id.tsv" | tail -1)"
+done
+'''
