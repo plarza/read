@@ -149,7 +149,8 @@ pub async fn with(state_dir: &Path, books_dir: &Path, identity: &str, log: impl 
     // What `readsync` kept before this one had the same shape as the apps' files.
     let old = state_dir.to_owned();
     sync.import_local("before-sync", move |out| import::local(&old, out)).await?;
-    let mut state: State = read(&state_dir.join("state.json")).unwrap_or_default();
+    // The old helper's own file stays as it was, to go back to; where each book is comes from it once.
+    let mut state: State = read(&state_dir.join("kindle.json")).or_else(|| read(&state_dir.join("state.json"))).unwrap_or_default();
 
     take_outbox(&sync, state_dir, books_dir, &mut state).await?;
     // Connected for as long as the records and then the books take.
@@ -175,7 +176,7 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 fn save(dir: &Path, state: &State) -> Result<()> {
-    atomic(&dir.join("state.json"), &serde_json::to_vec(state)?)
+    atomic(&dir.join("kindle.json"), &serde_json::to_vec(state)?)
 }
 
 async fn books(sync: &Sync) -> Result<Vec<Book>> {

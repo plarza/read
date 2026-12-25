@@ -47,7 +47,7 @@ impl Dirs {
     }
 
     pub fn forget(&self) {
-        for name in ["client", "pending", "node-token"] {
+        for name in ["client", "pending", "node-token", "kindle.json"] {
             let _ = std::fs::remove_file(self.state.join(name));
         }
         // The library belongs to the account that was signed in; the books stay on the Kindle.
