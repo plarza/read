@@ -251,6 +251,8 @@ final class Update: XCTestCase {
 
     func testHisLibraryIsAllThere() {
         app.launchPastSignIn()
+        // Left in a book, Read opens on its page.
+        if app.staticTexts["reader.remaining"].waitForExistence(timeout: 4) { middle(); see("reader.close").tap() }
         see("library.continue")
         XCTAssertTrue(app.staticTexts["256 books"].waitForExistence(timeout: 5), "not every book is there")
         shot("library")

@@ -47,6 +47,8 @@ struct ReaderScreen: View {
             colors.pageColor.ignoresSafeArea()
             #if os(iOS)
             colors.inkColor.opacity(controls ? (colors.scheme == .dark ? 0.125 : 0.05) : 0).ignoresSafeArea()
+                // Beside the page that stepped back: a tap there puts the controls away, as one on the page does.
+                .contentShape(.rect).onTapGesture { controls = false }
             #endif
             if let open {
                 VStack(spacing: 0) {

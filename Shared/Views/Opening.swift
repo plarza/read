@@ -32,6 +32,8 @@ struct Opened: View {
                 .modifier(Unfold(open: model.openness, pull: model.pull, whole: whole, cover: spot, book: model.library.book(id)))
         }
         .allowsHitTesting(model.openness == 1)
+        // The library is still there behind it, but not for VoiceOver.
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
         .onAppear { model.appeared() }
     }
 }
