@@ -103,7 +103,7 @@ auth=(-allowProvisioningUpdates -authenticationKeyPath "$HOME/.appstoreconnect/p
 rm -rf build/Read.xcarchive build/testflight
 # Each upload needs a higher build number than the last: the time, in UTC.
 xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath build/Read.xcarchive CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" "${auth[@]}" -quiet archive
+  -archivePath build/Read.xcarchive CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" "${auth[@]}" -skipMacroValidation -quiet archive
 xcodebuild -exportArchive -archivePath build/Read.xcarchive -exportOptionsPlist release/TestFlight.plist \
   -exportPath build/testflight "${auth[@]}"
 '''
