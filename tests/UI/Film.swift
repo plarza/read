@@ -227,3 +227,65 @@ final class Tablet: XCTestCase {
         controls(true); shot("narrow-controls")
     }
 }
+
+/// The one look before a build goes out: this version installed where the old one's library lies, as an update finds it.
+final class Update: XCTestCase {
+    private let app = XCUIApplication()
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        guard let path = ProcessInfo.processInfo.environment["READ_CHECK"] else { throw XCTSkip("only before a build goes out") }
+        folder = URL(filePath: path)
+        continueAfterFailure = true
+    }
+    private func shot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appending(path: "check-\(name).png"))
+    }
+    @discardableResult private func see(_ id: String) -> XCUIElement {
+        let e = app.descendants(matching: .any).matching(identifier: id).firstMatch
+        XCTAssertTrue(e.waitForExistence(timeout: 15), id)
+        return e
+    }
+    private func middle() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap() }
+
+    func testHisLibraryIsAllThere() {
+        app.launchPastSignIn()
+        see("library.continue")
+        XCTAssertTrue(app.staticTexts["256 books"].waitForExistence(timeout: 5), "not every book is there")
+        shot("library")
+        see("library.continue").tap()
+        see("reader.remaining")
+        shot("page")
+        let place = app.staticTexts["reader.progress"].label
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        shot("turned")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        middle()
+        see("reader.contents").tap()
+        see("contents.tabs.Highlights").tap()
+        shot("highlights")
+        app.swipeDown(velocity: .fast)
+        if !app.buttons["reader.search"].waitForExistence(timeout: 3) { middle() }
+        see("reader.search").tap()
+        see("search.field").typeText("harbour")
+        see("search.hit")
+        shot("search")
+        app.terminate()
+        app.launch()
+        see("reader.remaining")
+        XCTAssertEqual(app.staticTexts["reader.progress"].label, place, "started again, it's elsewhere")
+        middle()
+        see("reader.close").tap()
+        see("profile").tap()
+        see("settings.close")
+        shot("settings")
+        app.buttons["settings.close"].tap()
+        XCUIDevice.shared.appearance = .dark
+        shot("dark")
+        see("library.continue").tap()
+        see("reader.remaining")
+        shot("dark-page")
+        XCUIDevice.shared.appearance = .light
+    }
+}
