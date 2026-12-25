@@ -1,4 +1,5 @@
 #if os(iOS)
+import ReadCore
 import UIKit
 
 /// A place in a surface's text: a character of the chapter.
@@ -33,91 +34,76 @@ final class SelectionRect: UITextSelectionRect {
     override var isVertical: Bool { false }
 }
 
-/// Text set by Read's own engine, drawn and selectable: a page (its columns), or a whole chapter as one tall
-/// column for a scroll. Selection, its handles and loupe, and Copy, Look Up and Translate are the system's own,
-/// through `UITextInteraction` over this view's `UITextInput`.
+/// Text set by Read's own engine: a page, or a whole chapter as one tall column for a scroll. Selection, its handles and
+/// loupe, and Copy, Look Up and Translate are the system's own, through `UITextInteraction` over this view's `UITextInput`.
+///
+/// A page is a picture made away from the main thread, so turning to it only moves it.
 class Surface: UIView, UITextInput {
-    /// The lines of each column, and where the column's top left is in this view.
-    var columns: [(lines: [Placed], origin: CGPoint)] = [] { didSet { setNeedsDisplay() } }
-    /// The chapter's characters this surface shows.
-    var range = NSRange(location: 0, length: 0)
-    var chapter: Chapter?
+    private(set) var sheet: Sheet?
     /// Highlights and the search result, drawn under the text.
-    var marks: [Mark] = [] { didSet { setNeedsDisplay() } }
-    var found: NSRange? { didSet { if found != oldValue { setNeedsDisplay() } } }
+    private(set) var marks: [Mark] = []
+    private(set) var look = Look()
+    var paper = CGColor(gray: 1, alpha: 1)
     var selectionChanged: (NSRange?, CGRect) -> Void = { _, _ in }
     private let interaction = UITextInteraction(for: .nonEditable)
     private var selected: NSRange?
+    /// Counts what's asked to be shown, so a picture that's late isn't.
+    private var asked = 0
+    /// The picture shows what was last asked for.
+    private(set) var ready = false
+
+    var range: NSRange { sheet.map { NSRange($0.range) } ?? NSRange(location: 0, length: 0) }
+    var chapter: Chapter? { sheet?.chapter }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
         backgroundColor = .clear
-        contentMode = .redraw
         interaction.textInput = self
         addInteraction(interaction)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    // MARK: Drawing
-
-    override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        let scale = traitCollection.displayScale
-        for column in columns {
-            Drawing.draw(column.lines, at: column.origin, in: context, clip: rect, marks: marks, found: found, selection: nil,
-                         selectionColor: UIColor.clear.cgColor, scale: scale)
+    /// Shows a sheet. `now`: before this returns; otherwise as soon as its picture is made.
+    func show(_ sheet: Sheet?, marks: [Mark], look: Look, now: Bool) {
+        if let sheet, let held = self.sheet, held == sheet, marks == self.marks, look == self.look, ready || !now { return }
+        (self.sheet, self.marks, self.look) = (sheet, marks, look)
+        asked += 1
+        ready = false
+        guard let sheet, bounds.width > 0 else { layer.contents = nil; return }
+        let (size, scale, paper, mine) = (bounds.size, traitCollection.displayScale, paper, asked)
+        if now {
+            put(sheet.picture(size, paper: paper, marks: marks, look: look, scale: scale))
+        } else {
+            Task { [weak self] in
+                let image = await Self.make(sheet, size, paper, marks, look, scale)
+                if let self, self.asked == mine { self.put(image) }
+            }
         }
+    }
+
+    fileprivate func take(_ sheet: Sheet, _ marks: [Mark], _ look: Look) { (self.sheet, self.marks, self.look) = (sheet, marks, look) }
+
+    private func put(_ image: CGImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = image
+        layer.contentsScale = traitCollection.displayScale
+        CATransaction.commit()
+        ready = true
+    }
+
+    @concurrent
+    private nonisolated static func make(_ sheet: Sheet, _ size: CGSize, _ paper: CGColor, _ marks: [Mark], _ look: Look, _ scale: CGFloat) async -> CGImage? {
+        sheet.picture(size, paper: paper, marks: marks, look: look, scale: scale)
     }
 
     // MARK: Where things are
 
-    /// The line nearest a point, and its column's origin.
-    func line(near point: CGPoint) -> (Placed, CGPoint)? {
-        guard let column = columns.min(by: { distance($0, point) < distance($1, point) }), !column.lines.isEmpty else { return nil }
-        let y = point.y - column.origin.y
-        var best = column.lines[0]
-        for p in column.lines {
-            if p.y <= y { best = p } else { break }
-        }
-        return (best, column.origin)
-    }
-
-    private func distance(_ column: (lines: [Placed], origin: CGPoint), _ point: CGPoint) -> CGFloat {
-        let width = column.lines.map { $0.line.x + $0.line.width }.max() ?? 0
-        if point.x < column.origin.x { return column.origin.x - point.x }
-        if point.x > column.origin.x + width { return point.x - column.origin.x - width }
-        return 0
-    }
-
-    /// The chapter character under a point, and whether the point is really on it (not beside or below the text).
-    func character(at point: CGPoint) -> (index: Int, on: Bool)? {
-        guard let (p, origin) = line(near: point) else { return nil }
-        let top = origin.y + p.y, x = point.x - origin.x
-        let on = point.y >= top && point.y <= top + p.line.height && x >= p.line.x - 2 && x <= p.line.x + p.line.width + 2
-        // The character the point is over: the one before the nearest caret position, if the point is left of it.
-        var k = p.line.index(at: x)
-        if k > p.line.range.location, p.line.offset(k) > x { k -= 1 }
-        return (min(k, max(p.line.range.location, NSMaxRange(p.line.range) - 1)), on)
-    }
-
-    /// Boxes around characters of the chapter, a line at a time.
-    func rects(for range: NSRange) -> [CGRect] {
-        var out: [CGRect] = []
-        for column in columns {
-            for p in column.lines {
-                let r = NSIntersectionRange(range, p.line.range)
-                guard r.length > 0 || (range.length == 0 && NSLocationInRange(range.location, p.line.range)) else { continue }
-                let a = p.line.offset(r.location), b = p.line.offset(NSMaxRange(r))
-                out.append(CGRect(x: column.origin.x + min(a, b), y: column.origin.y + p.y + p.line.top - p.line.ascent,
-                                  width: max(1, abs(b - a)), height: p.line.ascent + p.line.descent))
-            }
-        }
-        return out
-    }
-
-    func bounds(of range: NSRange) -> CGRect { rects(for: range).reduce(CGRect.null) { $0.union($1) } }
+    func character(at point: CGPoint) -> (index: Int, on: Bool)? { sheet?.character(at: point) }
+    func rects(for range: NSRange) -> [CGRect] { sheet?.rects(for: Range(range)!) ?? [] }
+    func bounds(of range: NSRange) -> CGRect { sheet?.bounds(of: Range(range)!) ?? .null }
 
     // MARK: Selection
 
@@ -140,7 +126,7 @@ class Surface: UIView, UITextInput {
 
     override func copy(_ sender: Any?) {
         guard let selected, let chapter else { return }
-        UIPasteboard.general.string = (chapter.text.string as NSString).substring(with: selected).replacing("\u{FFFC}", with: "")
+        UIPasteboard.general.string = chapter.string.substring(with: selected).replacing("\u{FFFC}", with: "")
     }
 
     // MARK: UITextInput
@@ -175,7 +161,7 @@ class Surface: UIView, UITextInput {
     func text(in range: UITextRange) -> String? {
         guard let r = (range as? TextRange)?.range, let chapter else { return nil }
         let clamped = NSIntersectionRange(r, NSRange(location: 0, length: chapter.length))
-        return (chapter.text.string as NSString).substring(with: clamped)
+        return chapter.string.substring(with: clamped)
     }
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
@@ -219,7 +205,9 @@ class Surface: UIView, UITextInput {
         return direction == .left || direction == .up ? TextRange(range.location, p.offset) : TextRange(p.offset, NSMaxRange(range))
     }
 
-    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection { .natural }
+    func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection {
+        chapter.map { $0.runsRightToLeft(at: (position as? TextPosition)?.offset ?? 0) ? .rightToLeft : .leftToRight } ?? .natural
+    }
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
     func firstRect(for range: UITextRange) -> CGRect {
@@ -228,15 +216,7 @@ class Surface: UIView, UITextInput {
     }
 
     func caretRect(for position: UITextPosition) -> CGRect {
-        guard let p = position as? TextPosition else { return .null }
-        for column in columns {
-            for placed in column.lines where NSLocationInRange(p.offset, placed.line.range) || p.offset == NSMaxRange(placed.line.range) {
-                let x = placed.line.offset(p.offset)
-                return CGRect(x: column.origin.x + x, y: column.origin.y + placed.y + placed.line.top - placed.line.ascent,
-                              width: 2, height: placed.line.ascent + placed.line.descent)
-            }
-        }
-        return .null
+        (position as? TextPosition).flatMap { sheet?.caret(at: $0.offset) } ?? .null
     }
 
     func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
@@ -246,9 +226,7 @@ class Surface: UIView, UITextInput {
     }
 
     func closestPosition(to point: CGPoint) -> UITextPosition? {
-        guard let (p, origin) = line(near: point) else { return TextPosition(range.location) }
-        if point.y < origin.y + p.y { return TextPosition(p.line.range.location) }
-        return TextPosition(p.line.index(at: point.x - origin.x))
+        TextPosition(sheet?.index(at: point) ?? range.location)
     }
 
     func closestPosition(to point: CGPoint, within range: UITextRange) -> UITextPosition? {
@@ -261,19 +239,7 @@ class Surface: UIView, UITextInput {
         return TextRange(index, index + 1)
     }
 
-    /// The links on the surface, each with where it is (in this view) and its words.
-    func links() -> [(url: URL, words: String, frame: CGRect)] {
-        guard let chapter, range.length > 0 else { return [] }
-        var out: [(URL, String, CGRect)] = []
-        let visible = clamp(range)
-        chapter.text.enumerateAttribute(.link, in: visible) { value, r, _ in
-            guard let url = value as? URL else { return }
-            // Where the link starts: one broken over two lines would otherwise be a box across both, whose middle
-            // is the text between.
-            out.append((url, (chapter.text.string as NSString).substring(with: r), rects(for: r).first ?? bounds(of: r)))
-        }
-        return out.map { (url: $0.0, words: $0.1, frame: $0.2) }
-    }
+    func links() -> [(url: URL, words: String, frame: CGRect)] { sheet?.links ?? [] }
 
     /// A link was followed from VoiceOver.
     var followed: (URL) -> Void = { _ in }
@@ -288,8 +254,9 @@ nonisolated final class TiledLayer: CATiledLayer {
 final class TallSurface: Surface {
     override class var layerClass: AnyClass { TiledLayer.self }
 
+    private struct Shown { var sheet: Sheet?, marks: [Mark] = [], look = Look(), scale: CGFloat = 2 }
     private nonisolated let lock = NSLock()
-    private nonisolated(unsafe) var snapshot: (columns: [(lines: [Placed], origin: CGPoint)], marks: [Mark], found: NSRange?, scale: CGFloat) = ([], [], nil, 2)
+    private nonisolated(unsafe) var shown = Shown()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -302,22 +269,16 @@ final class TallSurface: Surface {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Tiles draw on other threads: they read a copy taken on this one.
-    override func setNeedsDisplay() {
-        lock.lock()
-        snapshot = (columns, marks, found, traitCollection.displayScale)
-        lock.unlock()
-        super.setNeedsDisplay()
+    func show(tall sheet: Sheet, marks: [Mark], look: Look) {
+        take(sheet, marks, look)
+        lock.withLock { shown = Shown(sheet: sheet, marks: marks, look: look, scale: traitCollection.displayScale) }
+        setNeedsDisplay()
     }
 
     nonisolated override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
-        lock.lock()
-        let s = snapshot
-        lock.unlock()
-        for column in s.columns {
-            Drawing.draw(column.lines, at: column.origin, in: context, clip: rect, marks: s.marks, found: s.found, selection: nil,
-                         selectionColor: UIColor.clear.cgColor, scale: s.scale)
-        }
+        let s = lock.withLock { shown }
+        s.sheet?.draw(in: context, clip: rect, marks: s.marks, look: s.look, scale: s.scale)
     }
 }
 #endif

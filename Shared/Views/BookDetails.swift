@@ -18,7 +18,7 @@ struct BookDetails: View {
                     VStack(spacing: Design.section) {
                         hero(book)
                         figures(book)
-                        if !model.library.liveShelves.isEmpty { shelves(book) }
+                        if !model.library.shelves.isEmpty { shelves(book) }
                         facts(book)
                         Button("Remove from Library", role: .destructive) { confirmRemove = true }
                             .font(.body.weight(.medium))
@@ -42,8 +42,8 @@ struct BookDetails: View {
                     }
                 }
                 .onAppear {
-                    title = book.title.value
-                    author = book.author.value
+                    title = book.title
+                    author = book.author
                 }
                 .fileImporter(isPresented: $pickingCover, allowedContentTypes: [.image]) { result in
                     guard case .success(let url) = result else { return }
@@ -51,7 +51,7 @@ struct BookDetails: View {
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     if let data = try? Data(contentsOf: url) { model.library.setCover(id, image: data) }
                 }
-                .confirmationDialog("Remove “\(book.title.value)”?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                .confirmationDialog("Remove “\(book.title)”?", isPresented: $confirmRemove, titleVisibility: .visible) {
                     Button("Remove from Library", role: .destructive) {
                         model.library.remove(id)
                         dismiss()
@@ -106,11 +106,11 @@ struct BookDetails: View {
     /// How far through, and what was marked.
     private func figures(_ book: Book) -> some View {
         HStack(spacing: 0) {
-            figure("Progress", book.finished.value ? "Done" : book.shownProgress)
+            figure("Progress", book.finished ? "Done" : book.shownProgress)
             Rectangle().fill(.separator).frame(width: 1, height: 30)
-            figure("Highlights", book.liveHighlights.count.formatted())
+            figure("Highlights", book.highlights.count.formatted())
             Rectangle().fill(.separator).frame(width: 1, height: 30)
-            figure("Bookmarks", book.liveBookmarks.count.formatted())
+            figure("Bookmarks", book.bookmarks.count.formatted())
         }
         .padding(.vertical, 12)
         .panel(padding: 0)
@@ -129,9 +129,9 @@ struct BookDetails: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle("Shelves").padding(.leading, 4)
             VStack(spacing: 0) {
-                ForEach(Array(model.library.liveShelves.enumerated()), id: \.element.id) { k, shelf in
+                ForEach(Array(model.library.shelves.enumerated()), id: \.element.id) { k, shelf in
                     if k > 0 { Hairline() }
-                    Toggle(shelf.name.value, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(id, on: shelf.id, $0) }))
+                    Toggle(shelf.name, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(id, on: shelf.id, $0) }))
                         .toggleStyle(.switch)
                         .frame(minHeight: Design.row)
                 }
@@ -143,7 +143,7 @@ struct BookDetails: View {
     /// Finished, and what the file is.
     private func facts(_ book: Book) -> some View {
         VStack(spacing: 0) {
-            Toggle("Finished", isOn: Binding(get: { book.finished.value }, set: { on in model.library.update(id) { $0.finished.set(on) } }))
+            Toggle("Finished", isOn: Binding(get: { book.finished }, set: { on in model.library.update(id) { $0.finished = on } }))
                 .toggleStyle(.switch)
                 .frame(minHeight: Design.row)
                 .accessibilityIdentifier("details.finished")
@@ -174,8 +174,8 @@ struct BookDetails: View {
         let newTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let newAuthor = author.trimmingCharacters(in: .whitespacesAndNewlines)
         model.library.update(id) { book in
-            if !newTitle.isEmpty { book.title.set(newTitle) }
-            book.author.set(newAuthor)
+            if !newTitle.isEmpty { book.title = newTitle }
+            book.author = newAuthor
         }
     }
 }

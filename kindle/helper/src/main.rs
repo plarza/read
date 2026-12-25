@@ -10,7 +10,6 @@
 //! ```
 
 mod account;
-mod book;
 mod cfi;
 mod epub;
 mod sync;
@@ -44,22 +43,19 @@ async fn main() {
             dirs.forget();
             Ok(json!({"signedIn": false}))
         }
-        "sync" => {
-            let mut sync = sync::Sync::open(dirs, books);
-            sync.run().await.map(|o| serde_json::to_value(o).unwrap())
-        }
+        "sync" => sync::run(&dirs, &books).await.map(|o| serde_json::to_value(o).unwrap()),
         other => Err(anyhow::anyhow!("unknown command {other}")),
     };
     match answer {
         Ok(v) => println!("{v}"),
         Err(e) => {
-            let said = format!("{e:#}");
-            // The aza node refuses a client whose sign-in was revoked in the aza app: this one is over.
-            let revoked = said.contains("403");
-            if revoked {
+            // Signed out in the aza app: this sign-in is over.
+            let out = e.downcast_ref::<aza_sync::Error>().is_some_and(|e| matches!(e, aza_sync::Error::SignedOut));
+            if out {
                 account::Dirs { state: PathBuf::from(&args[0]), keys: PathBuf::from(&args[1]) }.forget();
             }
-            println!("{}", json!({"error": said, "signedOut": revoked || said == "signed out"}));
+            let said = format!("{e:#}");
+            println!("{}", json!({"signedOut": out || said == "signed out", "error": said}));
             std::process::exit(1);
         }
     }

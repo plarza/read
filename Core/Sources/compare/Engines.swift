@@ -43,8 +43,8 @@ struct Rebuilt {
         language = Before.Details.language(source.publication.language) ?? "en"
     }
     func look(_ size: Double = 18) -> ReadCore.Look { var l = ReadCore.Look(); l.size = size; l.language = language; return l }
-    func pages(_ c: ReadCore.Chapter, _ size: Double = 18, _ screen: CGSize) -> ReadCore.Layout { source.layout(c, .init(size: screen, margin: 26, textSize: size), look(size)) }
-    func draw(_ p: ReadCore.Layout, _ page: Int, _ screen: CGSize) -> CGImage {
+    func pages(_ c: ReadCore.Chapter, _ size: Double = 18, _ screen: CGSize) -> ReadCore.SetChapter { source.layout(c, .init(size: screen, margin: 26, textSize: size), look(size)) }
+    func draw(_ p: ReadCore.SetChapter, _ page: Int, _ screen: CGSize) -> CGImage {
         bitmap(screen) { c in
             for k in p.pages[page].columns.indices {
                 ReadCore.Drawing.draw(p.lines(page: page, column: k), at: p.geometry.origin(k), in: c, clip: CGRect(origin: .zero, size: screen), marks: [], look: look(), scale: 3)

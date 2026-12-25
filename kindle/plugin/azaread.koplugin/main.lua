@@ -1,7 +1,7 @@
 --[[--
 aza Read for KOReader: the Read library on this device, and Read's records kept in step with it.
 
-`readsync` (Rust, beside this file) does the work: aza sign-in, the account's sync data, the Read node's files,
+`readsync` (Rust, beside this file) does the work: aza sign-in, the account's records and files,
 and CFI <-> XPointer. This side watches KOReader. Before a sync it writes what changed here to `outbox.json`;
 after one it applies `library.json`: places, highlights and bookmarks to the open book, places and finished
 marks to the others' settings, and Read's shelves to KOReader's collections.

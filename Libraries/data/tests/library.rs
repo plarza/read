@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use aza_store::{Options, Schema as Tables};
 use aza_sync::fake::{Client, Fault, Node};
 use aza_sync::{Limits, Sync};
-use read_data::{Place, bring_files, import, place, schema};
+use read_data::{Fetch, Place, bring_files, import, place, schema};
 use serde_json::{Value as Json, json};
 
 const NOW: u64 = 1_766_000_000_000;
@@ -39,7 +39,7 @@ struct Device {
 impl Device {
     async fn new(node: &Node, id: u8) -> Device {
         let folder = Folder::new();
-        let sync = Sync::open_with(Options::new(folder.0.join("store.sqlite"), Tables::keep(&[])), schema().files(folder.0.join("new")), Limits::default(), Arc::new(|| NOW));
+        let sync = Sync::open_with(Options::new(folder.0.join("store.sqlite"), Tables::keep(&[])), schema(Fetch::Always).files(folder.0.join("new")), Limits::default(), Arc::new(|| NOW));
         sync.importer(import::item).await.unwrap();
         Device { sync, log: node.client(id), folder }
     }

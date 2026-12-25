@@ -1,187 +1,126 @@
+import AzaStore
 import Foundation
-import SQLite3
 
-/// One place a search found: a book, the chapter (or PDF page) it's in, and which match within that.
+/// One place a search found: a book, the chapter (or PDF page) it's in, and where in it.
 nonisolated struct SearchHit: Identifiable, Sendable, Hashable {
     var book: String
-    /// The chapter's index in the reading order, or the PDF page.
+    /// The chapter's number in the reading order, or the PDF page.
     var part: Int
-    /// Which match within the part, from 0.
+    /// Which match in the part, from 0.
     var ordinal: Int
-    var before: String
-    var match: String
-    var after: String
+    /// The match in the chapter's own characters.
+    var range: Range<Int>
+    var before: String, match: String, after: String
 
     var id: String { "\(book)/\(part)/\(ordinal)" }
 }
 
-/// What a search is looking for, the same way in the index, in a chapter's text and on the page: the words in
-/// order, whatever punctuation is between them, the last one perhaps unfinished.
+/// What a search is looking for: the words in order, whatever punctuation is between them, the last one perhaps unfinished.
+/// Case and accents don't matter.
 nonisolated struct SearchQuery: Sendable {
     let words: [String]
 
-    init(_ text: String) {
-        words = text.split { !($0.isLetter || $0.isNumber) }.map(String.init)
-    }
+    init(_ text: String) { words = text.split { !($0.isLetter || $0.isNumber) }.map(String.init) }
 
     var isEmpty: Bool { words.isEmpty }
+    /// For SQLite's word index: a phrase whose last word may go on.
+    var match: String { "\"" + words.joined(separator: " ") + "\" *" }
+    /// Words are only letters and digits, so nothing in them needs escaping. A match starts at a word's start.
+    var pattern: String { "(?<![\\p{L}\\p{N}])" + words.map(Self.folded).joined(separator: "[^\\p{L}\\p{N}]+") + "[\\p{L}\\p{N}]*" }
 
-    /// For SQLite's full-text index: a phrase whose last word may go on.
-    var match: String { "\"" + words.joined(separator: " ").replacing("\"", with: "\"\"") + "\" *" }
-
-    /// For the text itself, and for the page's JavaScript, which shares the syntax.
-    var pattern: String {
-        // Words are only letters and digits, so nothing in them needs escaping. The match starts at a word's start.
-        "(?<![\\p{L}\\p{N}])" + words.joined(separator: "[^\\p{L}\\p{N}]+") + "[\\p{L}\\p{N}]*"
+    /// Without its accents, every character where it was.
+    static func folded(_ text: String) -> String {
+        guard text.utf8.contains(where: { $0 >= 0xC3 }) else { return text }
+        return String(decoding: text.utf16.map { u -> UInt16 in
+            guard u >= 0xC0, u < 0x2000, let c = UnicodeScalar(u) else { return u }
+            let plain = Array(String(Character(c)).folding(options: .diacriticInsensitive, locale: nil).utf16)
+            return plain.count == 1 ? plain[0] : u
+        }, as: UTF16.self)
     }
 
-    /// The pattern, compiled once for a whole search.
-    var regex: NSRegularExpression? { isEmpty ? nil : try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) }
-
-    /// The first `limit` matches in a text, with the words around each. The rest of the text isn't looked at.
-    func hits(in text: NSString, book: String, part: Int, limit: Int, regex: NSRegularExpression? = nil) -> [SearchHit] {
-        guard let regex = regex ?? self.regex, limit > 0 else { return [] }
-        func first(in source: NSString) -> [NSRange] {
-            var found: [NSRange] = []
-            regex.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, stop in
-                guard let match else { return }
-                found.append(match.range)
-                if found.count >= limit { stop.pointee = true }
-            }
-            return found
+    /// The first `limit` matches in a text, with the words around each.
+    func hits(in body: String, book: String, part: Int, limit: Int, _ regex: NSRegularExpression) -> [SearchHit] {
+        let text = body as NSString, plain = Self.folded(body) as NSString
+        var out: [SearchHit] = []
+        guard limit > 0 else { return out }
+        func words(_ a: Int, _ b: Int) -> String { text.substring(with: NSRange(location: a, length: b - a)) }
+        func tidy(_ s: String) -> String {
+            let one = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return (s.first?.isWhitespace == true ? " " : "") + one + (one.isEmpty || s.last?.isWhitespace != true ? "" : " ")
         }
-        var source = text
-        var matches = first(in: source)
-        if matches.isEmpty {
-            // The index ignores accents; so does this second look.
-            source = text.folding(options: .diacriticInsensitive, locale: nil) as NSString
-            matches = first(in: source)
-        }
-        return matches.enumerated().map { ordinal, range in
-            let start = max(0, range.location - 60)
-            let end = min(source.length, range.location + range.length + 90)
-            var before = source.substring(with: NSRange(location: start, length: range.location - start))
-            var after = source.substring(with: NSRange(location: range.location + range.length, length: end - range.location - range.length))
+        regex.enumerateMatches(in: plain as String, range: NSRange(location: 0, length: plain.length)) { match, _, stop in
+            guard let r = match?.range else { return }
+            let start = max(0, r.location - 60), end = min(text.length, NSMaxRange(r) + 90)
+            var before = words(start, r.location), after = words(NSMaxRange(r), end)
             // Whole words at both ends.
             if start > 0, let space = before.firstIndex(of: " ") { before = "…" + before[before.index(after: space)...] }
-            if end < source.length, let space = after.lastIndex(of: " ") { after = String(after[..<space]) + "…" }
-            return SearchHit(book: book, part: part, ordinal: ordinal, before: before, match: source.substring(with: range), after: after)
+            if end < text.length, let space = after.lastIndex(of: " ") { after = String(after[..<space]) + "…" }
+            out.append(SearchHit(book: book, part: part, ordinal: out.count, range: r.location..<NSMaxRange(r), before: tidy(before), match: tidy(words(r.location, NSMaxRange(r))), after: tidy(after)))
+            if out.count >= limit { stop.pointee = true }
         }
+        return out
     }
 }
 
-/// The words of every book on this device, for search inside one book and across all of them. It's rebuilt from
-/// the books whenever it's missing, so it lives with the caches.
-actor SearchIndex {
-    private var db: OpaquePointer?
-    private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+/// The words of every book on this device. It's made from the books whenever it's missing, so it lives with the caches.
+nonisolated final class SearchIndex: Sendable {
+    private let store: Store?
 
     init(url: URL) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        var handle: OpaquePointer?
-        if sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK {
-            db = handle
-            sqlite3_exec(handle, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -16000;", nil, nil, nil)
-            // An index from an older version is built again: it's only a cache of the books' words.
-            var version: Int32 = 0
-            var statement: OpaquePointer?
-            if sqlite3_prepare_v2(handle, "PRAGMA user_version", -1, &statement, nil) == SQLITE_OK, sqlite3_step(statement) == SQLITE_ROW {
-                version = sqlite3_column_int(statement, 0)
-            }
-            sqlite3_finalize(statement)
-            if version < Self.version {
-                sqlite3_exec(handle, "DROP TABLE IF EXISTS parts; DROP TABLE IF EXISTS done;", nil, nil, nil)
-            }
-            // The book is indexed too, so a search of one book is the index's work, not a filter after it; the
-            // prefix index answers the first letter or two typed without merging every word that starts with them.
-            sqlite3_exec(handle, """
-                CREATE VIRTUAL TABLE IF NOT EXISTS parts USING fts5(book, part UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3');
-                CREATE TABLE IF NOT EXISTS done (book TEXT PRIMARY KEY) WITHOUT ROWID;
-                PRAGMA user_version = \(Self.version);
-                """, nil, nil, nil)
-        }
+        // The book is indexed too, so a search of one book is the index's work, not a filter after it; the prefix index
+        // answers the first letters typed without going through every word that starts with them.
+        store = try? Store(path: url.path, schema: .cache("""
+            CREATE VIRTUAL TABLE parts USING fts5(book, part UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '1 2 3');
+            CREATE TABLE done (book TEXT PRIMARY KEY, words INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+            """), readers: 1, secureDelete: false)
     }
 
-    private static let version = 2
-
-    isolated deinit { sqlite3_close(db) }
-
-    func has(_ book: String) -> Bool {
-        var found = false
-        query("SELECT 1 FROM done WHERE book = ?", [book]) { _ in found = true }
-        return found
-    }
-
-    var books: Set<String> {
-        var out = Set<String>()
-        query("SELECT book FROM done", []) { out.insert(String(cString: sqlite3_column_text($0, 0))) }
-        return out
-    }
+    var books: Set<String> { get async { Set((try? await store?.read("SELECT book FROM done"))?.map { $0.string(0) } ?? []) } }
 
     /// The book has words to search: a scanned PDF has only pictures of them.
-    func hasText(_ book: String) -> Bool {
-        var found = false
-        query("SELECT 1 FROM parts WHERE book = ? LIMIT 1", [book]) { _ in found = true }
-        return found
+    func hasText(_ book: String) async -> Bool { (try? await store?.read("SELECT words FROM done WHERE book = ?", book))?.first.map { $0.int(0) > 0 } ?? true }
+
+    func add(_ book: String, _ parts: [String]) async {
+        var all = [Statement("DELETE FROM parts WHERE book = ?", book)]
+        for (k, text) in parts.enumerated() where text.contains(where: { !$0.isWhitespace }) { all.append(Statement("INSERT INTO parts (book, part, body) VALUES (?, ?, ?)", book, k, text)) }
+        all.append(Statement("INSERT OR REPLACE INTO done VALUES (?, ?)", book, all.count - 1))
+        _ = try? await store?.write(all)
     }
 
-    func add(book: String, parts: [(part: Int, text: String)]) {
-        sqlite3_exec(db, "BEGIN", nil, nil, nil)
-        query("DELETE FROM parts WHERE book = ?", [book]) { _ in }
-        for (part, text) in parts where !text.isEmpty {
-            query("INSERT INTO parts (book, part, body) VALUES (?, ?, ?)", [book, part, text]) { _ in }
-        }
-        query("INSERT OR REPLACE INTO done (book) VALUES (?)", [book]) { _ in }
-        sqlite3_exec(db, "COMMIT", nil, nil, nil)
-    }
+    func remove(_ book: String) async { _ = try? await store?.write([Statement("DELETE FROM parts WHERE book = ?", book), Statement("DELETE FROM done WHERE book = ?", book)]) }
 
-    func remove(book: String) {
-        query("DELETE FROM parts WHERE book = ?", [book]) { _ in }
-        query("DELETE FROM done WHERE book = ?", [book]) { _ in }
-    }
-
-    /// Every match, in reading order within each book; across all books, at most `perBook` from each. A search
-    /// that's been overtaken (its task cancelled) stops where it is.
-    func search(_ text: String, book: String? = nil, limit: Int = 400, perBook: Int = 400) -> [SearchHit] {
+    /// Matches in reading order within each book, at most `perBook` from each. Cancelled, it stops where it is.
+    func search(_ text: String, book: String? = nil, limit: Int = 1024, perBook: Int) async -> [SearchHit] {
         let query = SearchQuery(text)
-        guard !query.isEmpty, let regex = query.regex else { return [] }
-        // A book's chapters go in together and in order, so the index's own order is reading order. Only the
-        // chapters still wanted are read: a book that has given all it may is passed over.
-        let match = book.map { "book : \"\($0)\" AND body : \(query.match)" } ?? "body : \(query.match)"
-        var hits: [SearchHit] = []
-        var counts: [String: Int] = [:]
-        self.query("SELECT book, part, body FROM parts WHERE parts MATCH ? ORDER BY rowid", [match]) { row in
-            guard hits.count < limit, !Task.isCancelled else { return false }
-            let book = String(cString: sqlite3_column_text(row, 0))
-            let room = min(limit - hits.count, perBook - counts[book, default: 0])
-            guard room > 0 else { return true }
-            // Straight from the index's bytes: no Swift string on the way.
-            let text = NSString(bytes: sqlite3_column_text(row, 2), length: Int(sqlite3_column_bytes(row, 2)), encoding: NSUTF8StringEncoding) ?? ""
-            let found = query.hits(in: text, book: book,
-                                   part: Int(sqlite3_column_int64(row, 1)), limit: room, regex: regex)
-            counts[book, default: 0] += found.count
-            hits.append(contentsOf: found)
-            return true
+        guard !query.isEmpty, let store, let regex = try? NSRegularExpression(pattern: query.pattern, options: .caseInsensitive) else { return [] }
+        let match = (book.map { "book : \"\($0)\" AND " } ?? "") + "body : \(query.match)"
+        // Which chapters first, and then only as many of their texts as it takes.
+        guard let found = try? await store.read("SELECT rowid, book FROM parts WHERE parts MATCH ? ORDER BY rowid", match) else { return [] }
+        var left: [String: ArraySlice<Int>] = [:], order: [String] = []
+        for row in found {
+            let own = row.string(1)
+            if left[own] == nil { order.append(own) }
+            left[own, default: []].append(row.int(0))
         }
-        return hits
-    }
-
-    private func query(_ sql: String, _ values: [Any], row: (OpaquePointer) -> Void) {
-        query(sql, values) { row($0); return true }
-    }
-
-    /// Steps through the rows while `row` says to go on.
-    private func query(_ sql: String, _ values: [Any], row: (OpaquePointer) -> Bool) {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return }
-        defer { sqlite3_finalize(statement) }
-        for (i, value) in values.enumerated() {
-            switch value {
-            case let text as String: sqlite3_bind_text(statement, Int32(i + 1), text, -1, Self.transient)
-            case let number as Int: sqlite3_bind_int64(statement, Int32(i + 1), Int64(number))
-            default: sqlite3_bind_null(statement, Int32(i + 1))
+        var hits: [String: [SearchHit]] = [:], count = 0
+        while !left.isEmpty, count < limit, !Task.isCancelled {
+            var ask: [Int] = []
+            for (own, rows) in left {
+                let some = rows.prefix(book == nil ? 1 : 16)
+                ask += some
+                left[own] = rows.count > some.count ? rows.dropFirst(some.count) : nil
+            }
+            let list = ask.sorted().map(String.init).joined(separator: ",")
+            guard let texts = try? await store.read("SELECT book, part, body FROM parts WHERE rowid IN (\(list)) ORDER BY rowid") else { break }
+            for row in texts {
+                let own = row.string(0), room = perBook - (hits[own]?.count ?? 0)
+                let more = query.hits(in: row.string(2), book: own, part: row.int(1), limit: room, regex)
+                hits[own, default: []] += more
+                count += more.count
+                if more.count >= room { left[own] = nil }
             }
         }
-        while sqlite3_step(statement) == SQLITE_ROW, row(statement) {}
+        return Array(order.flatMap { hits[$0] ?? [] }.prefix(limit))
     }
 }

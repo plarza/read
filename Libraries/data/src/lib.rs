@@ -14,19 +14,20 @@ pub mod place;
 use std::path::Path;
 
 use aza_store::{Options, Schema as Tables};
-use aza_sync::{Collection, Fetch, FileState, Schema, Sync};
+use aza_sync::{Collection, FileState, Schema};
 
-pub use aza_sync::{Error, Result};
+pub use aza_sync::{Error, Fetch, Result, Sync};
 pub use place::Place;
 
-/// Everything Read keeps, and the tables of this device alone.
-pub fn schema() -> Schema {
+/// Everything Read keeps, and the tables of this device alone. `covers`: whether they come by themselves; a Kindle makes its
+/// own.
+pub fn schema(covers: Fetch) -> Schema {
     Schema::new([
         ["format", "size", "title", "author", "language", "finished"]
             .into_iter()
             .fold(Collection::new("books"), Collection::value)
             .min("added")
-            .file("cover", Fetch::Always)
+            .file("cover", covers)
             .file("file", Fetch::OnDemand),
         // Each device's own, so none replaces another's: `place::shown` says which stands.
         Collection::new("places").value("place"),
@@ -39,11 +40,11 @@ pub fn schema() -> Schema {
 }
 
 /// Opens the library in a folder; nil keeps it in memory, for previews.
-pub fn open(folder: Option<&Path>) -> Result<Sync> {
+pub fn open(folder: Option<&Path>, covers: Fetch) -> Result<Sync> {
     let tables = Tables::keep(&[]);
-    let Some(folder) = folder else { return Ok(Sync::open(Options::memory(tables), schema())) };
+    let Some(folder) = folder else { return Ok(Sync::open(Options::memory(tables), schema(covers))) };
     std::fs::create_dir_all(folder).map_err(Error::app)?;
-    Ok(Sync::open(Options::new(folder.join("store.sqlite"), tables), schema().files(folder.join("files"))))
+    Ok(Sync::open(Options::new(folder.join("store.sqlite"), tables), schema(covers).files(folder.join("files"))))
 }
 
 /// This device's name in `places`: made once, and never one that a person's name could be read from.

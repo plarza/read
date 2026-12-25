@@ -12,17 +12,10 @@ struct ReadMacApp: App {
             MacRootView()
                 .environment(model)
                 .defaultAppStorage(AppModel.defaults)
-                .azaUI(name: "Read", accent: AppModel.accent, appID: AppModel.appID, scopes: ["sign-in", "read", "write"])
+                .azaUI(AppModel.app, accent: AppModel.accent)
                 .frame(minWidth: 760, minHeight: 540)
                 .onOpenURL { model.handle($0) }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    AccountSync.shared.start()
-                    AccountSync.shared.run()
-                }
-                .task {
-                    AccountSync.shared.start()
-                    await model.library.reindex()
-                }
+                .task { AccountSync.shared.start() }
         }
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1180, height: 820)
@@ -41,7 +34,7 @@ struct ReadMacApp: App {
 
         Settings {
             ProfileView().environment(model).frame(width: 520, height: 620)
-                .azaUI(name: "Read", accent: AppModel.accent, appID: AppModel.appID, scopes: ["sign-in", "read", "write"], showsSignIn: false)
+                .azaUI(AppModel.app, accent: AppModel.accent, asksAtLaunch: false)
         }
     }
 }
@@ -49,17 +42,21 @@ struct ReadMacApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    /// The place in the book, and anything else changed in the last second, is written before Read quits.
-    func applicationWillTerminate(_ notification: Notification) {
-        MainActor.assumeIsolated { AppModel.shared.library.flush() }
+    /// The place in the book, and anything else changed, is in the store before Read quits, and on its way.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task {
+            let sent = Task { await AppModel.shared.library.flush() }
+            let late = Task { guard (try? await Task.sleep(for: .seconds(2))) != nil else { return }; sender.reply(toApplicationShouldTerminate: true) }
+            await sent.value
+            late.cancel()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
-    /// Leaving Read: what changed is written, and sent (the place in a book waits for this, or five minutes).
+    /// Leaving Read: the place in a book waits for this.
     func applicationDidResignActive(_ notification: Notification) {
-        MainActor.assumeIsolated {
-            AppModel.shared.library.flush()
-            AccountSync.shared.run()
-        }
+        Task { await AppModel.shared.library.flush() }
     }
 
     /// A book dropped on the Dock icon, or opened with Read from Finder.
@@ -127,11 +124,11 @@ struct MacRootView: View {
                             .badge(model.library.books.filter(LibraryFilter.finished.includes).count)
                     }
                     Section("Shelves") {
-                        ForEach(model.library.liveShelves) { shelf in
-                            SidebarLabel(shelf.name.value, "square.stack").tag(LibraryFilter.shelf(shelf.id))
+                        ForEach(model.library.shelves) { shelf in
+                            SidebarLabel(shelf.name, "square.stack").tag(LibraryFilter.shelf(shelf.id))
                                 .badge(model.library.books(on: shelf).count)
                                 .contextMenu {
-                                    Button("Rename") { naming = ShelfName(shelf: shelf.id, text: shelf.name.value) }
+                                    Button("Rename") { naming = ShelfName(shelf: shelf.id, text: shelf.name) }
                                     Button("Delete Shelf", role: .destructive) { removing = shelf }
                                 }
                         }
@@ -161,7 +158,7 @@ struct MacRootView: View {
         }
         .quietTint()
         .shelfNaming($naming)
-        .confirmationDialog("Delete “\(removing?.name.value ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
+        .confirmationDialog("Delete “\(removing?.name ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
             Button("Delete Shelf", role: .destructive) {
                 if model.filter == .shelf(shelf.id) { model.filter = .all }
                 model.library.remove(shelf: shelf.id)

@@ -16,10 +16,11 @@ final class AppModel {
     static let shared = AppModel()
     nonisolated static let appID = "read.aza.network"
     static let accent = Accent.standard
+    static let app = AzaApp(name: "Read", appID: appID, scopes: ["sign-in", "read", "write"])
 
     let library = Library.shared
-    /// The book being read.
-    var reading: Book.ID?
+    /// The book being read. Kept, so Read opens at your page again if that's where you left it.
+    var reading: Book.ID? { didSet { Self.defaults.set(reading, forKey: "reading") } }
     /// Where the open book should start, when a search result or a highlight opened it rather than the library.
     var arrival: Arrival?
     var showProfile = false
@@ -61,10 +62,8 @@ final class AppModel {
     }()
 
     init() {
-        #if DEBUG || BENCH
-        Bench.mark("model made")
-        if Bench.on { Task { await Bench.run(self) } }
-        #endif
+        // You left in the middle of a book: back to it, with nothing to tap.
+        if let id = Self.defaults.string(forKey: "reading"), let book = library.book(id), !book.finished, library.file(book) != nil { reading = id }
         #if DEBUG
         // Tests and screenshots: `READ_ADD` names files (or folders of them) to add at launch, `READ_OPEN` a title to open.
         let environment = LaunchSettings.environment
@@ -77,10 +76,10 @@ final class AppModel {
             }
             // `READ_OPEN_AFTER` waits that many seconds first, as someone choosing a book would.
             if let wait = environment["READ_OPEN_AFTER"].flatMap(Double.init) { try? await Task.sleep(for: .seconds(wait)) }
-            if let title = environment["READ_OPEN"], let book = library.books.first(where: { $0.title.value.localizedCaseInsensitiveContains(title) }) {
+            if let title = environment["READ_OPEN"], let book = library.books.first(where: { $0.title.localizedCaseInsensitiveContains(title) }) {
                 // `READ_AT` is how far through to open it, from 0 to 1.
                 if let at = environment["READ_AT"].flatMap(Double.init) {
-                    library.update(book.id) { $0.place.set(Place(anchor: "", progress: at)) }
+                    library.keepPlace(book.id, Place(anchor: "", progress: at), finished: false)
                 }
                 open(library.book(book.id) ?? book)
             }

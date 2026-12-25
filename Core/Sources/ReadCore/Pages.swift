@@ -27,7 +27,7 @@ public struct Geometry: Equatable, Sendable {
 }
 
 /// A chapter's lines for one width, and where each is: as pages, or as one tall column.
-public final class Layout: @unchecked Sendable {
+public final class SetChapter: @unchecked Sendable {
     public struct Page: Sendable {
         /// Each column's lines.
         var columns: [Range<Int>]
@@ -119,6 +119,7 @@ public final class Layout: @unchecked Sendable {
     // MARK: Asking
 
     public var count: Int { pages.count }
+    public func columns(on page: Int) -> Int { pages[page].columns.count }
 
     /// The page a character of the chapter is on.
     public func page(of offset: Int) -> Int { max(0, pages.partition { $0.range.lowerBound <= offset } - 1) }
@@ -184,7 +185,7 @@ public final class Line: @unchecked Sendable {
     /// What Core Text doesn't draw: where a run is raised, underlined or struck.
     private let styles: [(range: Range<Int>, style: TextStyle)]
 
-    init(_ layout: Layout, _ box: LineBox, first: Bool, tab: CGFloat) {
+    init(_ layout: SetChapter, _ box: LineBox, first: Bool, tab: CGFloat) {
         let c = layout.chapter, setter = layout.setter, p = c.paragraphs[Int(box.paragraph)], column = layout.geometry.column
         range = Int(box.start)..<Int(box.end)
         (ascent, descent, height, top) = (CGFloat(box.ascent), CGFloat(box.descent), CGFloat(box.height), CGFloat(box.top))
@@ -300,7 +301,7 @@ public final class Line: @unchecked Sendable {
     }
 }
 
-extension Layout {
+extension SetChapter {
     fileprivate var tallest: CGFloat { height == geometry.columnSize.height ? height - 8 : geometry.height * 0.85 }
 }
 

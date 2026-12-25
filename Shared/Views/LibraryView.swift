@@ -10,8 +10,8 @@ enum LibraryFilter: Hashable {
     func includes(_ book: Book) -> Bool {
         switch self {
         case .all: true
-        case .reading: book.started && !book.finished.value
-        case .finished: book.finished.value
+        case .reading: book.started && !book.finished
+        case .finished: book.finished
         case .shelf(let id): book.on(shelf: id)
         }
     }
@@ -34,10 +34,10 @@ enum LibrarySort: String, CaseIterable, Identifiable {
     func sorted(_ books: [Book]) -> [Book] {
         switch self {
         case .recent: books.sorted { ($0.lastRead, $0.id) > ($1.lastRead, $1.id) }
-        case .title: books.sorted { Self.key($0.title.value).localizedStandardCompare(Self.key($1.title.value)) == .orderedAscending }
+        case .title: books.sorted { Self.key($0.title).localizedStandardCompare(Self.key($1.title)) == .orderedAscending }
         case .author: books.sorted {
-            let a = Self.family($0.author.value), b = Self.family($1.author.value)
-            return a == b ? Self.key($0.title.value).localizedStandardCompare(Self.key($1.title.value)) == .orderedAscending
+            let a = Self.family($0.author), b = Self.family($1.author)
+            return a == b ? Self.key($0.title).localizedStandardCompare(Self.key($1.title)) == .orderedAscending
                 : a.localizedStandardCompare(b) == .orderedAscending
         }
         case .added: books.sorted { ($0.added, $0.id) > ($1.added, $1.id) }
@@ -124,7 +124,7 @@ struct LibraryView: View {
             model.add(files)
             return !files.isEmpty
         }
-        .confirmationDialog("Remove “\(removing?.title.value ?? "")”?", item: $removing, titleVisibility: .visible) { book in
+        .confirmationDialog("Remove “\(removing?.title ?? "")”?", item: $removing, titleVisibility: .visible) { book in
             Button("Remove from Library", role: .destructive) { model.library.remove(book.id) }
         } message: { _ in
             Text("It's removed from all your devices, with its highlights and bookmarks.")
@@ -133,15 +133,12 @@ struct LibraryView: View {
             BookDetails(id: book.id).environment(model)
         }
         .shelfNaming($naming)
-        #if DEBUG || BENCH
-        .onAppear { Bench.libraryAppeared() }
-        #endif
         #if DEBUG
         .task {
             // Screenshots: `READ_DETAILS=<title>` opens a book's details.
             guard let title = LaunchSettings.environment["READ_DETAILS"] else { return }
             try? await Task.sleep(for: .seconds(1))
-            details = model.library.books.first { $0.title.value.localizedCaseInsensitiveContains(title) }?.id
+            details = model.library.books.first { $0.title.localizedCaseInsensitiveContains(title) }?.id
         }
         #endif
     }
@@ -153,12 +150,13 @@ struct LibraryView: View {
     #else
     static let cell = 100.0
     static let spacing = 18.0
-    static let gutter = 20.0
+    /// The system title's own margin, so the title, chips and covers share an edge.
+    static let gutter = 16.0
     #endif
 
     /// The book read most recently and not finished, to pick up again.
     private var continuing: Book? {
-        model.library.books.filter { $0.started && !$0.finished.value }.max { $0.lastRead < $1.lastRead }
+        model.library.books.filter { $0.started && !$0.finished }.max { $0.lastRead < $1.lastRead }
     }
 
     private var heading: String {
@@ -166,7 +164,7 @@ struct LibraryView: View {
         case .all: "All Books"
         case .reading: "Reading"
         case .finished: "Finished"
-        case .shelf(let id): model.library.liveShelves.first { $0.id == id }?.name.value ?? "Shelf"
+        case .shelf(let id): model.library.shelves.first { $0.id == id }?.name ?? "Shelf"
         }
     }
 
@@ -182,15 +180,15 @@ struct LibraryView: View {
     private func cell(_ book: Book) -> some View {
         Button { model.open(book) } label: { BookCell(book: book) }
             .buttonStyle(PressStyle())
-            .accessibilityIdentifier("book.\(book.title.value)")
+            .accessibilityIdentifier("book.\(book.title)")
             .contextMenu {
                 Button("Details", systemImage: "info.circle") { details = book.id }
-                Button(book.finished.value ? "Mark as Unfinished" : "Mark as Finished", systemImage: book.finished.value ? "circle" : "checkmark.circle") {
-                    model.library.update(book.id) { $0.finished.set(!book.finished.value) }
+                Button(book.finished ? "Mark as Unfinished" : "Mark as Finished", systemImage: book.finished ? "circle" : "checkmark.circle") {
+                    model.library.update(book.id) { $0.finished = !book.finished }
                 }
                 Menu("Shelves", systemImage: "books.vertical") {
-                    ForEach(model.library.liveShelves) { shelf in
-                        Toggle(shelf.name.value, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(book.id, on: shelf.id, $0) }))
+                    ForEach(model.library.shelves) { shelf in
+                        Toggle(shelf.name, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(book.id, on: shelf.id, $0) }))
                     }
                     Button("New Shelf…", systemImage: "plus") { naming = ShelfName(book: book.id) }
                 }
@@ -271,10 +269,10 @@ struct FilterBar: View {
                     chip("All", .all)
                     chip("Reading", .reading)
                     chip("Finished", .finished)
-                    ForEach(model.library.liveShelves) { shelf in
-                        chip(shelf.name.value, .shelf(shelf.id))
+                    ForEach(model.library.shelves) { shelf in
+                        chip(shelf.name, .shelf(shelf.id))
                             .contextMenu {
-                                Button("Rename", systemImage: "pencil") { naming = ShelfName(shelf: shelf.id, text: shelf.name.value) }
+                                Button("Rename", systemImage: "pencil") { naming = ShelfName(shelf: shelf.id, text: shelf.name) }
                                 Button("Delete Shelf", systemImage: "trash", role: .destructive) { removing = shelf }
                             }
                     }
@@ -287,10 +285,10 @@ struct FilterBar: View {
                     .accessibilityLabel("New shelf")
                     .accessibilityIdentifier("shelf.new")
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, LibraryView.gutter)
         }
         .scrollIndicators(.hidden)
-        .confirmationDialog("Delete “\(removing?.name.value ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
+        .confirmationDialog("Delete “\(removing?.name ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
             Button("Delete Shelf", role: .destructive) {
                 if filter == .shelf(shelf.id) { filter = .all }
                 model.library.remove(shelf: shelf.id)
@@ -307,8 +305,10 @@ struct FilterBar: View {
                 .foregroundStyle(chosen ? AnyShapeStyle(.background) : AnyShapeStyle(.primary))
                 .padding(.horizontal, 14).frame(height: 34)
                 .background(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.fill.tertiary), in: .capsule)
+                .contentShape(Rectangle().inset(by: -5))
         }
         .buttonStyle(PressStyle())
+        .contentShape(Rectangle().inset(by: -5))
         .accessibilityIdentifier("filter.\(name)")
         .accessibilityAddTraits(filter == value ? .isSelected : [])
     }
@@ -324,12 +324,12 @@ struct BookCell: View {
             CoverView(book: book)
                 .overlay(alignment: .bottomTrailing) { badge.padding(6) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(book.title.value)
+                Text(book.title)
                     .font(.footnote.weight(.semibold))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
-                if !book.author.value.isEmpty {
-                    Text(book.author.value)
+                if !book.author.isEmpty {
+                    Text(book.author)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -339,8 +339,8 @@ struct BookCell: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(book.title.value), \(book.author.value)")
-        .accessibilityValue(book.finished.value ? "Finished" : book.started ? book.shownProgress : "Not started")
+        .accessibilityLabel("\(book.title), \(book.author)")
+        .accessibilityValue(book.finished ? "Finished" : book.started ? book.shownProgress : "Not started")
     }
 
     /// On the cover's corner: still to download, finished, or how far in. Nothing for a book not yet started.
@@ -350,7 +350,7 @@ struct BookCell: View {
         if model.library.file(book) == nil {
             CoverBadge { Image(systemName: "arrow.down").font(.system(size: 10, weight: .bold)) }
                 .accessibilityLabel("Downloading")
-        } else if book.finished.value {
+        } else if book.finished {
             CoverBadge { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
         } else if book.started {
             CoverBadge {
@@ -433,12 +433,12 @@ struct CoverView: View {
         return ZStack {
             Rectangle().fill(Color(hue: hue, saturation: 0.28, brightness: 0.46).gradient)
             VStack(spacing: 8) {
-                Text(book.title.value)
+                Text(book.title)
                     .font(.system(.footnote, design: .serif).weight(.semibold))
                     .multilineTextAlignment(.center)
                     .lineLimit(5)
                 Rectangle().fill(.white.opacity(0.5)).frame(width: 18, height: 1)
-                Text(book.author.value)
+                Text(book.author)
                     .font(.system(.caption2, design: .serif))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
@@ -458,35 +458,35 @@ struct ContinueCard: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: 18) {
-                CoverView(book: book).frame(width: 78)
+                CoverView(book: book).frame(width: 92)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Continue Reading")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text(book.title.value)
+                    Text("Continue · \(book.lastRead.timeIntervalSinceNow > -60 ? "just now" : book.lastRead.formatted(.relative(presentation: .named)))")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary.opacity(0.65))
+                    Text(book.title)
                         .font(.system(.title3, design: .serif).weight(.semibold))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .padding(.top, 4)
-                    if !book.author.value.isEmpty {
-                        Text(book.author.value)
+                    if !book.author.isEmpty {
+                        Text(book.author)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.65))
                             .lineLimit(1)
                             .padding(.top, 2)
                     }
                     Spacer(minLength: 12)
                     HStack(alignment: .firstTextBaseline) {
-                        Text(book.place.value?.chapter ?? "Read \(book.lastRead.formatted(.relative(presentation: .named)))")
+                        Text(book.place?.chapter ?? "Read \(book.lastRead.formatted(.relative(presentation: .named)))")
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.65))
                             .lineLimit(1)
                         Spacer(minLength: 12)
                         Text(book.shownProgress)
                             .font(.system(.footnote, design: .rounded).weight(.semibold))
                             .monospacedDigit()
                     }
-                    ProgressLine(value: book.progress, height: 4).padding(.top, 6)
+                    ProgressLine(value: book.progress, height: 6).padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -510,15 +510,15 @@ struct LibrarySearch: View {
     var body: some View {
         let needle = query.trimmingCharacters(in: .whitespaces)
         let books = model.library.books
-            .filter { $0.title.value.localizedCaseInsensitiveContains(needle) || $0.author.value.localizedCaseInsensitiveContains(needle) }
-            .sorted { $0.title.value.localizedStandardCompare($1.title.value) == .orderedAscending }
+            .filter { $0.title.localizedCaseInsensitiveContains(needle) || $0.author.localizedCaseInsensitiveContains(needle) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         List {
             if !books.isEmpty {
                 Section("Books") {
                     ForEach(books) { book in
-                        Button { model.open(book) } label: { row(book, detail: book.author.value) }
+                        Button { model.open(book) } label: { row(book, detail: book.author) }
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("search.book.\(book.title.value)")
+                            .accessibilityIdentifier("search.book.\(book.title)")
                     }
                 }
             }
@@ -558,7 +558,7 @@ struct LibrarySearch: View {
         for hit in hits {
             if out.last?.book.id == hit.book {
                 out[out.count - 1].hits.append(hit)
-            } else if let book = model.library.book(hit.book), !book.removed.value {
+            } else if let book = model.library.book(hit.book) {
                 out.append((book, [hit]))
             }
         }
@@ -569,7 +569,7 @@ struct LibrarySearch: View {
         HStack(spacing: 12) {
             CoverView(book: book).frame(width: 34)
             VStack(alignment: .leading, spacing: 2) {
-                Text(book.title.value).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                Text(book.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)

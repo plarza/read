@@ -6,13 +6,13 @@ options:
     macOS: "27.0"
   createIntermediateGroups: true
 packages:
-  AzaUI:
-    url: https://github.com/plarza/ui
-    from: 0.15.0
-  # Imported directly (the sync client), not only through AzaUI.
-  AzaKit:
-    url: https://github.com/plarza/protocol
-    from: 0.5.2
+  # Unpacked by Libraries/deps.sh until it's published.
+  AzaUI: { path: Libraries/.deps/ui }
+  # `cargo xtask apple` in Libraries: Read's data, aza-sync, aza-store and AzaKit in one library. The folder's name makes it
+  # AzaUI's AzaKit too.
+  Libraries: { path: Libraries/Apple/protocol }
+  # The engine that sets a book's pages.
+  Core: { path: Core }
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -37,7 +37,10 @@ targets:
       - path: iOS
     dependencies:
       - package: AzaUI
-      - package: AzaKit
+      - package: Core
+        product: ReadCore
+      - package: Libraries
+        products: [AzaKit, AzaStore, AzaSync, ReadLibrary]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.read
@@ -90,7 +93,10 @@ targets:
       - path: macOS
     dependencies:
       - package: AzaUI
-      - package: AzaKit
+      - package: Core
+        product: ReadCore
+      - package: Libraries
+        products: [AzaKit, AzaStore, AzaSync, ReadLibrary]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.read
@@ -121,29 +127,19 @@ targets:
       path: macOS/Read.entitlements
       properties:
         com.apple.security.app-sandbox: false
-  # In process, inside the app: two devices' libraries syncing through stand-ins for the aza node and the Read
-  # node, and the fixture books read, indexed and searched.
-  ReadSyncTests:
-    type: bundle.unit-test
-    platform: iOS
-    sources:
-      - path: tests/Sync
-    dependencies:
-      - target: Read-iOS
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.synctests
-        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Read.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Read
-        BUNDLE_LOADER: $(TEST_HOST)
-        GENERATE_INFOPLIST_FILE: YES
-        TARGETED_DEVICE_FAMILY: "1,2"
   # Copies a Readest library into Read's (mise run import-readest).
   read-import:
     type: tool
     platform: macOS
     sources:
       - path: Shared/Core
+        excludes: [AccountSync.swift, OldNode.swift, Pace.swift]
       - path: tools/import-readest
+    dependencies:
+      - package: Core
+        product: ReadCore
+      - package: Libraries
+        products: [AzaKit, AzaStore, AzaSync, ReadLibrary]
     settings:
       base:
         PRODUCT_NAME: read-import
@@ -174,10 +170,7 @@ schemes:
       targets:
         Read-iOS: all
     test:
-      targets: [ReadSyncTests, ReadUITests]
-      # The app the sync tests run inside keeps to a library of its own and animates nothing.
-      environmentVariables:
-        READ_TESTING: "1"
+      targets: [ReadUITests]
   Read-macOS:
     build:
       targets:

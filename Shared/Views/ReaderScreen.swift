@@ -36,12 +36,16 @@ struct ReaderScreen: View {
     var body: some View {
         ZStack {
             colors.pageColor.ignoresSafeArea()
+            #if os(iOS)
+            colors.inkColor.opacity(controls ? (colors.scheme == .dark ? 0.125 : 0.05) : 0).ignoresSafeArea()
+            #endif
             if let open {
                 VStack(spacing: 0) {
-                    ReaderHeader(open: open, title: book?.title.value ?? "", colors: colors, accent: accent, controls: controls, height: top)
+                    ReaderHeader(open: open, title: book?.title ?? "", colors: colors, accent: accent, controls: controls, height: top)
                     page(open)
-                    ReaderFooter(open: open, colors: colors, controls: controls, height: bottom)
+                    ReaderFooter(open: open, colors: colors, controls: controls, height: bottom, margin: isPDF ? 24 : typography.margin)
                 }
+                .modifier(StepsBack(on: controls, colors: colors))
                 .overlay { placed(marker(open), near: open.markRect) }
                 .overlay(alignment: .top) {
                     // On a phone or iPad the panels are sheets from the reader itself, which stays while you read: from
@@ -75,17 +79,19 @@ struct ReaderScreen: View {
                             .transition(.opacity)
                             .accessibilityIdentifier("reader.back.pill")
                         }
-                        if controls { Scrubber(open: open, title: book?.title.value ?? "").transition(.opacity.combined(with: .offset(y: 8))) }
+                        if !controls { finished(open) }
+                        if controls { Scrubber(open: open, title: book?.title ?? "").transition(.opacity.combined(with: .offset(y: 8))) }
                     }
-                    .padding(.bottom, controls ? 0 : bottom + 6)
+                    // In the footer's place, so it never lies on a line.
+                    .padding(.bottom, controls ? 0 : -1)
                     }
                 }
             } else if let failure {
                 unopened("Can't Open This Book", "book.closed", failure)
             } else if let book, model.library.file(book) == nil {
                 unopened("Not on This Device Yet", "icloud.and.arrow.down", AccountSync.shared.running
-                         ? "“\(book.title.value)” is on its way from your aza account."
-                         : "“\(book.title.value)” downloads once the device it was added on has sent it.")
+                         ? "“\(book.title)” is on its way from your aza account."
+                         : "“\(book.title)” downloads once the device it was added on has sent it.")
             }
         }
         .environment(\.colorScheme, colors.scheme)
@@ -94,6 +100,8 @@ struct ReaderScreen: View {
         .ignoresSafeArea(.keyboard)
         .quietTint()
         #if os(iOS)
+        // The colours sit beside the words on a page of its full size.
+        .onChange(of: open?.hasSelection) { if open?.hasSelection == true { controls = false } }
         .sheet(isPresented: showing(.contents)) {
             if let open { ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents).closesOnEscape(model).findShortcut(model) }
         }
@@ -110,7 +118,8 @@ struct ReaderScreen: View {
         // A panel's keys are its own: space and the arrows are typed into its search field, or move in its list.
         .onKeyPress(keys: [.leftArrow, .rightArrow, .pageUp, .pageDown, .space], phases: [.down, .repeat]) { press in
             guard model.panel == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
-            let back = press.key == .leftArrow || press.key == .pageUp || (press.key == .space && press.modifiers.contains(.shift))
+            let sideways = press.key == .leftArrow || press.key == .rightArrow
+            let back = sideways ? (press.key == .leftArrow) != (open?.backwards == true) : press.key == .pageUp || (press.key == .space && press.modifiers.contains(.shift))
             open?.turn(back ? -1 : 1)
             return .handled
         }
@@ -142,6 +151,7 @@ struct ReaderScreen: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controls)
         .task(id: "\(id) \(model.library.arrivals)") { start() }
         .onChange(of: typography) { apply() }
+        .modifier(KeepsPace(open: open, controls: controls, typography: typography))
         .onChange(of: scheme) { apply() }
         .onChange(of: book?.highlights) { open?.refresh() }
         .onChange(of: book?.bookmarks) { open?.refresh() }
@@ -182,6 +192,13 @@ struct ReaderScreen: View {
         }
     }
 
+    @ViewBuilder private func finished(_ open: OpenBook) -> some View {
+        if open.progress >= 1, open.ready, open.cameFrom == nil {
+            Button { model.close() } label: { Label("Finished. Back to Library", systemImage: "checkmark").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 44).contentShape(.capsule) }
+                .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).transition(.opacity).accessibilityIdentifier("reader.finished")
+        }
+    }
+
     // MARK: Controls
 
     private func bar(_ open: OpenBook) -> some View {
@@ -198,8 +215,8 @@ struct ReaderScreen: View {
             // The book, and the chapter you're in, centred on the window: not on the bar, which leaves room on the
             // left for the window's buttons.
             VStack(spacing: 1) {
-                Text(book?.title.value ?? "").font(.subheadline.weight(.semibold))
-                if let heading = open.heading, heading != book?.title.value {
+                Text(book?.title ?? "").font(.subheadline.weight(.semibold))
+                if let heading = open.heading, heading != book?.title {
                     Text(heading).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -299,13 +316,23 @@ struct ReaderScreen: View {
     private func placed(_ content: some View, near rect: CGRect?) -> some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let width: CGFloat = 270, height: CGFloat = 52, gap: CGFloat = 28
+            // Five colours, and for a highlight that's there the way to remove it.
+            let width: CGFloat = open?.tapped == nil ? 240 : 299, height: CGFloat = 52, gap: CGFloat = 28
             if let rect, rect != .zero {
                 // The page starts under the header; the rect is in the page's own coordinates.
                 let below = top + rect.maxY + gap
                 let above = top + rect.minY - gap - height
+                #if os(iOS)
+                // Over the words: the iPhone puts Copy, Look Up and Translate under them, or over them near the foot of the
+                // screen, where the colours go over those too. At the head of the page they go under both.
+                let menu: CGFloat = open?.hasSelection == true ? 52 : 0, low = below + menu > size.height - bottom
+                let over = low ? above - menu : above
+                let y = over >= 4 ? over : min(below + menu, size.height - bottom - height)
+                #else
                 let y = below + height <= size.height - bottom ? below : max(top, above)
-                let x = min(max(rect.midX, width / 2 + 12), size.width - width / 2 - 12)
+                #endif
+                // Over the middle of the words and 16 from the edge, as the iPhone's own menu is, so they stand in line.
+                let x = min(max(rect.midX, width / 2 + 16), size.width - width / 2 - 16)
                 content.position(x: x, y: y + height / 2)
             } else {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, bottom + 12)
@@ -329,8 +356,8 @@ struct ReaderScreen: View {
                             .overlay { Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5) }
                             .padding(3)
                             .overlay { if current == tint { Circle().strokeBorder(.primary, lineWidth: 2) } }
-                            .frame(width: 38, height: 38)
-                            .contentShape(.circle)
+                            .frame(width: 40, height: 44)
+                            .contentShape(.rect)
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel(tapped == nil ? "Highlight \(tint.name.lowercased())" : tint.name)
@@ -342,13 +369,16 @@ struct ReaderScreen: View {
                         .labelStyle(.iconOnly)
                         .font(.system(size: 16, weight: .medium))
                         .buttonStyle(PressStyle())
-                        .frame(width: 38, height: 38)
+                        .frame(width: 44, height: 44)
                         .accessibilityIdentifier("highlight.remove")
                 }
             }
             .padding(.horizontal, 8)
             .frame(height: 52)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            // Nearly the page's own colour: it lies on the words, and they mustn't read through it.
+            .glassEffect(.regular.tint(colors.pageColor.opacity(0.9)).interactive(), in: .capsule)
+            .overlay(Capsule().strokeBorder(colors.inkColor.opacity(0.1), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
             .transition(.scale(scale: 0.92).combined(with: .opacity))
             .sensoryFeedback(.selection, trigger: current)
         }
@@ -368,7 +398,7 @@ struct ReaderScreen: View {
 
     private func start() {
         guard open?.id != id, let book, let file = model.library.file(book) else { return }
-        Log.note("reader: opening \(book.title.value)")
+        Log.note("reader: opening \(book.title)")
         do {
             let opened = try OpenBook(book, file: file, library: model.library, typography: typography, colors: colors)
             opened.setTap { x in tapped(x) }
@@ -398,9 +428,9 @@ struct ReaderScreen: View {
         } else if controls {
             controls = false
         } else if typography.mode == .pages, x < 0.24 {
-            open?.turn(-1)
+            open?.turn(open?.backwards == true ? 1 : -1)
         } else if typography.mode == .pages, x > 0.76 {
-            open?.turn(1)
+            open?.turn(open?.backwards == true ? -1 : 1)
         } else {
             controls = true
         }
@@ -423,6 +453,34 @@ struct ReaderScreen: View {
 
     private func apply() {
         if case .epub(let reader) = open { reader.set(typography, colors, animates: !reduceMotion) }
+    }
+}
+
+/// With the controls up the page steps back, whole: no line is under them, none is laid out again, and your place stays
+/// where it was. On the Mac there is room for both.
+private struct StepsBack: ViewModifier {
+    let on: Bool, colors: PaperColors
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .background { if on { RoundedRectangle(cornerRadius: 28).fill(colors.pageColor).stroke(colors.inkColor.opacity(0.1)).shadow(color: .black.opacity(0.14), radius: 24, y: 8).ignoresSafeArea().transition(.opacity) } }
+            .scaleEffect(on ? 0.796875 : 1, anchor: UnitPoint(x: 0.5, y: 0.375))
+            // As much air above it as below.
+            .offset(y: on ? -4 : 0)
+        #else
+        content
+        #endif
+    }
+}
+
+/// Learns how long a page takes you, from the page turns.
+private struct KeepsPace: ViewModifier {
+    let open: OpenBook?, controls: Bool, typography: Typography
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: open?.page()?.page) { _, page in if let page, !controls { Pace.shared.turned(to: page) } }
+            .onChange(of: controls) { Pace.shared.pause() }
+            .onChange(of: typography) { Pace.shared.reset() }
     }
 }
 
@@ -487,6 +545,8 @@ private extension View {
             .quietTint()
             .presentationDetents(panel == .search ? [.large] : panel == .appearance ? [.height(720), .large] : [.medium, .large])
             .presentationDragIndicator(.visible)
+            // Solid: a list is read on it, and the page under it is words too.
+            .presentationBackground(Color(.systemBackground))
             #endif
     }
 }
@@ -505,7 +565,8 @@ private struct ReaderHeader: View {
         Text(open.heading ?? title)
             .font(.caption.weight(.medium))
             .lineLimit(1)
-            .foregroundStyle(colors.inkColor.opacity(0.42))
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .foregroundStyle(colors.inkColor.opacity(0.5))
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 90)
             .frame(height: height, alignment: .center)
@@ -536,18 +597,22 @@ private struct ReaderFooter: View {
     let colors: PaperColors
     let controls: Bool
     let height: CGFloat
+    /// The text's own margins, so the ends of the line under it stand under its ends.
+    let margin: CGFloat
 
     var body: some View {
         HStack {
-            Text(open.remaining).accessibilityIdentifier("reader.remaining")
+            Text(Pace.shared.left(open.pagesLeft) ?? open.remaining).accessibilityIdentifier("reader.remaining")
             Spacer()
             Text(open.progress.percent).accessibilityIdentifier("reader.progress")
         }
         .font(.caption.weight(.medium))
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .monospacedDigit()
-        .foregroundStyle(colors.inkColor.opacity(0.42))
+        .foregroundStyle(colors.inkColor.opacity(0.5))
         .frame(height: height)
-        .padding(.horizontal, 24)
-        .opacity(controls || !open.ready ? 0 : 1)
+        .padding(.horizontal, margin)
+        .opacity(controls || !open.ready || open.cameFrom != nil || open.progress >= 1 ? 0 : 1)
     }
 }

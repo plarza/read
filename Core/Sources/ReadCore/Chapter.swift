@@ -65,6 +65,8 @@ public final class Chapter: @unchecked Sendable {
     }
 
     public var length: Int { units.count }
+    /// All of its text, for the system's selection. Made when something is first selected.
+    @MainActor public private(set) lazy var string = units.withUnsafeBufferPointer { NSString(characters: $0.baseAddress!, length: $0.count) }
 
     public func text(_ range: Range<Int>) -> String { String(decoding: units[range.clamped(to: 0..<units.count)], as: UTF16.self) }
 
@@ -89,6 +91,8 @@ public final class Chapter: @unchecked Sendable {
     func styledIndex(at offset: Int) -> Int { max(0, styled.partition { Int($0.at) <= offset } - 1) }
     func style(at offset: Int) -> TextStyle? { styled.isEmpty ? nil : styles[Int(styled[styledIndex(at: offset)].style)] }
     public func link(at offset: Int) -> URL? { style(at: offset).flatMap { $0.link >= 0 ? links[$0.link] : nil } }
+
+    public func runsRightToLeft(at offset: Int) -> Bool { paragraphs[max(0, paragraphs.partition { Int($0.range.lowerBound) <= offset } - 1)...].first?.rtl ?? false }
 
     /// The links in a stretch, each with its characters.
     public func links(in range: Range<Int>) -> [(url: URL, range: Range<Int>)] {

@@ -1,4 +1,5 @@
 import Foundation
+import ReadCore
 import SwiftUI
 
 /// The book being read, whichever kind it is, as the reader's controls see it.
@@ -52,6 +53,14 @@ enum OpenBook {
             return left == 0 ? "Last page of the chapter" : left == 1 ? "1 page left in the chapter" : "\(left) pages left in the chapter"
         case .pdf(let r):
             return "Page \(r.pageIndex + 1) of \(r.pageCount)"
+        }
+    }
+
+    /// The pages to the end of the chapter; in a PDF, of the book.
+    var pagesLeft: Int {
+        switch self {
+        case .epub(let r): r.pagesLeft
+        case .pdf(let r): r.pageCount - 1 - r.pageIndex
         }
     }
 
@@ -191,6 +200,9 @@ enum OpenBook {
         }
     }
 
+    /// Its pages go from right to left.
+    var backwards: Bool { if case .epub(let r) = self { r.backwards } else { false } }
+
     func turn(_ direction: Int) {
         switch self {
         case .epub(let r): r.turn(direction)
@@ -264,7 +276,7 @@ enum OpenBook {
 
     func highlight(_ tint: Tint) {
         switch self {
-        case .epub(let r): Task { await r.highlight(tint) }
+        case .epub(let r): r.highlight(tint)
         case .pdf(let r): r.highlight(tint)
         }
     }

@@ -32,6 +32,7 @@ struct Tabs<Value: Hashable>: View {
     @Binding var selection: Value
     var identifier: String = ""
     @Namespace private var space
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 2) {
@@ -42,23 +43,25 @@ struct Tabs<Value: Hashable>: View {
                 } label: {
                     Text(title)
                         .font(.subheadline.weight(chosen ? .semibold : .medium))
-                        .foregroundStyle(chosen ? .primary : .secondary)
+                        .foregroundStyle(chosen ? Color.primary : Color.primary.opacity(0.7))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
                         .frame(height: Self.height - 4)
                         .background {
                             if chosen {
-                                Capsule().fill(.background).shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                                // Raised in dark too: lighter than its track, not a hole in it.
+                                Capsule().fill(scheme == .dark ? AnyShapeStyle(Color(white: 0.36)) : AnyShapeStyle(.background)).shadow(color: .black.opacity(0.12), radius: 3, y: 1)
                                     .matchedGeometryEffect(id: "chosen", in: space)
                             }
                         }
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier(identifier.isEmpty ? title : "\(identifier).\(title)")
+                .accessibilityIdentifier(identifier.isEmpty ? title : "\(identifier).\(title.prefix { !$0.isNumber }.trimmingCharacters(in: .whitespaces))")
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .padding(2)
         .background(.fill.tertiary, in: .capsule)
     }
@@ -84,7 +87,7 @@ struct SectionTitle<Trailing: View>: View {
             Spacer(minLength: 8)
             trailing
                 .font(.footnote)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.primary.opacity(0.6))
                 .monospacedDigit()
         }
     }
@@ -143,7 +146,7 @@ struct Empty: View {
     var body: some View {
         VStack(spacing: 6) {
             Text(title).font(.headline).foregroundStyle(.secondary)
-            if let detail { Text(detail).font(.subheadline).foregroundStyle(.tertiary) }
+            if let detail { Text(detail).font(.subheadline).foregroundStyle(.primary.opacity(0.6)) }
         }
         .multilineTextAlignment(.center)
         .padding(32)
@@ -188,10 +191,10 @@ struct ProgressLine: View {
     var height: CGFloat = 3
 
     var body: some View {
-        Capsule().fill(.fill.secondary)
+        Capsule().fill(.primary.opacity(0.14))
             .overlay(alignment: .leading) {
                 GeometryReader { proxy in
-                    Capsule().fill(.primary.opacity(0.75))
+                    Capsule().fill(.primary)
                         .frame(width: max(height, proxy.size.width * min(max(value, 0), 1)))
                 }
             }
@@ -202,10 +205,11 @@ struct ProgressLine: View {
 
 extension Double {
     /// "24%".
-    var percent: String { formatted(.percent.precision(.fractionLength(0))) }
+    /// Begun reads 1%, never 0%, so the library and the page say the same.
+    var percent: String { (self >= 0.0005 && self < 0.01 ? 0.01 : self).formatted(.percent.precision(.fractionLength(0))) }
 }
 
 extension Book {
     /// How far through, as shown: a book you've started reads at least 1%, never 0%.
-    var shownProgress: String { finished.value ? 1.0.percent : max(progress, started ? 0.01 : 0).percent }
+    var shownProgress: String { finished ? 1.0.percent : max(progress, started ? 0.01 : 0).percent }
 }

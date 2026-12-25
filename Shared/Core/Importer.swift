@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import PDFKit
+import ReadCore
 import UniformTypeIdentifiers
 
 /// Reads a file someone added: what it is, its details and its cover.
@@ -19,12 +20,13 @@ nonisolated enum Importer {
     }
 
     enum Failure: LocalizedError {
-        case unsupported(String), unreadable
+        case unsupported(String), unreadable, changed
 
         var errorDescription: String? {
             switch self {
             case .unsupported(let ext): ext.isEmpty ? "Read opens EPUB and PDF files." : "Read opens EPUB and PDF files, not .\(ext)."
             case .unreadable: "This PDF can't be opened."
+            case .changed: "The file changed while it was being added."
             }
         }
     }

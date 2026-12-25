@@ -32,7 +32,7 @@ impl ReadData {
     /// `folder` nil keeps it in memory, for previews.
     #[uniffi::constructor]
     pub fn new(folder: Option<String>) -> Result<Arc<Self>, DataError> {
-        Ok(Arc::new(ReadData(read_data::open(folder.as_deref().map(Path::new))?)))
+        Ok(Arc::new(ReadData(read_data::open(folder.as_deref().map(Path::new), read_data::Fetch::Always)?)))
     }
 
     /// The engine, for `AzaSync(core:)`.

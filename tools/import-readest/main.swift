@@ -134,7 +134,7 @@ var cloudNotes: [String: [JSON]] = [:]
 for note in cloud["notes"] as? [JSON] ?? [] { if let hash = text(note["book_hash"]) { cloudNotes[hash, default: []].append(note) } }
 let fixes = options.fixes.flatMap { json($0) as? [String: JSON] } ?? [:]
 
-let storage = options.library.map { Storage(root: $0, caches: $0.appending(path: "caches")) } ?? Storage.standard
+let storage = options.library.map { Storage(root: $0) } ?? Storage.standard
 let library = Library(storage: storage)
 var report: [String] = []
 var copied = 0, changed = 0, same = 0, failed = 0, highlights = 0, bookmarks = 0
@@ -235,47 +235,35 @@ for entry in entries.sorted(by: { (text($0["title"]) ?? "") < (text($1["title"])
     let finished = text(entry["readingStatus"]) == "finished" || (total.map { $0 > 1 && page >= $0 - 1 } ?? false)
     if finished, var p = place { p.progress = 1; place = p }
 
-    var incoming = Book(id: read.id, format: read.format, size: read.size, title: title, author: author,
-                        cover: cover.map { Importer.sha256($0) }, language: read.language, added: added)
-    incoming.place = Stamped(place, at: max(placeTime, added))
-    incoming.finished = Stamped(finished, at: max(placeTime, added))
-    for note in marks {
+    var incoming = Book(id: read.id, format: read.format, size: read.size, title: title, author: author, language: read.language)
+    incoming.added = added
+    (incoming.place, incoming.read, incoming.finished) = (place, place == nil ? nil : max(placeTime, added), finished)
+    for note in marks where !note.deleted {
         let stable = "readest-\(hash.prefix(8))-\(note.id)"
-        switch note.kind {
-        case "bookmark":
-            incoming.bookmarks.append(Bookmark(id: stable, anchor: note.start, text: String(note.words.prefix(120)), progress: fraction(note.page),
-                                               made: note.created, changed: note.updated, removed: note.deleted))
-        default:
-            // An annotation, or an excerpt, which is the same thing without a colour of its own.
-            incoming.highlights.append(Highlight(id: stable, anchor: note.cfi, text: note.words, tint: note.tint, progress: fraction(note.page),
-                                                 made: note.created, changed: note.updated, removed: note.deleted))
-        }
+        // An annotation, or an excerpt, which is the same thing without a colour of its own.
+        if note.kind == "bookmark" { incoming.bookmarks.append(Bookmark(id: stable, anchor: note.start, text: String(note.words.prefix(120)), progress: fraction(note.page), made: note.created)) }
+        else { incoming.highlights.append(Highlight(id: stable, anchor: note.cfi, text: note.words, tint: note.tint, progress: fraction(note.page), made: note.created)) }
     }
-    // What was removed in Readest only matters for a book Read already has it in.
     let existing = library.book(read.id)
-    incoming.highlights.removeAll { h in h.removed && !(existing?.highlights.contains { $0.id == h.id } ?? false) }
-    incoming.bookmarks.removeAll { b in b.removed && !(existing?.bookmarks.contains { $0.id == b.id } ?? false) }
-    highlights += incoming.highlights.filter { !$0.removed }.count
-    bookmarks += incoming.bookmarks.filter { !$0.removed }.count
+    highlights += incoming.highlights.count
+    bookmarks += incoming.bookmarks.count
     if options.replace[hash] != nil { notes.append("converted to EPUB") }
 
-    let merged = existing.map { $0.merged(incoming) } ?? incoming
-    if existing == nil { copied += 1 } else if merged != existing { changed += 1 } else { same += 1 }
+    // What Read has already stays as it is; only marks it never had come in.
+    let new = existing.map { have in incoming.highlights.contains { h in !have.highlights.contains { $0.id == h.id } } || incoming.bookmarks.contains { m in !have.bookmarks.contains { $0.id == m.id } } } ?? true
+    if existing == nil { copied += 1 } else if new { changed += 1 } else { same += 1 }
     let state = finished ? "finished" : place.map { $0.progress.formatted(.percent.precision(.fractionLength(0))) } ?? "unread"
-    report.append("\(existing == nil ? "+" : merged != existing ? "~" : "=") \(title) — \(author.isEmpty ? "no author" : author) [\(state), \(incoming.highlights.filter { !$0.removed }.count) highlights, \(incoming.bookmarks.filter { !$0.removed }.count) bookmarks]"
+    report.append("\(existing == nil ? "+" : new ? "~" : "=") \(title) — \(author.isEmpty ? "no author" : author) [\(state), \(incoming.highlights.count) highlights, \(incoming.bookmarks.count) bookmarks]"
                   + notes.map { "\n    · \($0)" }.joined())
     guard !options.dryRun else { continue }
-    if !storage.has(read.id) { try FileManager.default.copyItem(at: file, to: storage.file(read.id)) }
-    if let cover, !storage.has(Importer.sha256(cover)) { storage.write(cover, to: storage.file(Importer.sha256(cover))) }
-    library.take(incoming)
+    if new { try await library.bring(incoming, file: file, cover: cover) }
 }
 
 print(report.joined(separator: "\n"))
 print("\n\(copied) copied, \(changed) updated, \(same) unchanged, \(failed) left behind; \(highlights) highlights and \(bookmarks) bookmarks\(options.dryRun ? " (dry run: nothing written)" : "")")
 if !options.dryRun {
-    // The library writes a second after a change; this run ends sooner.
-    library.flush()
+    await library.flush()
     print("Reading the books for search…")
     await library.reindex()
-    print("Library: \(storage.root.path)")
+    print("Library: \(storage.library.path)")
 }

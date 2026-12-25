@@ -1,4 +1,5 @@
 #if os(iOS)
+import ReadCore
 import SwiftUI
 import UIKit
 
@@ -20,15 +21,11 @@ struct EPUBPages: UIViewRepresentable {
 /// views that are already drawn.
 final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     let reader: EPUBReader
-    var paper: UIColor = .clear { didSet { if paper != oldValue { backgroundColor = paper } } }
+    var paper: UIColor = .clear { didSet { if paper != oldValue { backgroundColor = paper; surfaces.forEach { $0.paper = paper.cgColor } } } }
 
     private let pager = UIScrollView()
     /// The pages in the three slots: before, showing, after.
     private var surfaces = [Surface(), Surface(), Surface()]
-    /// What each slot shows, so a page already drawn isn't drawn again.
-    private var shown: [(paged: Paged, page: Int)?] = [nil, nil, nil]
-    /// Counts showings of pages, so drawing put off to the next frame is dropped if they've changed since.
-    private var shows = 0
     private var recentring = false
     private var selectionWhenTouched = false
     /// When the finger went down: a press long enough to select a word isn't also a tap.
@@ -36,7 +33,7 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
 
     private let scroller = UIScrollView()
     private var tall: TallSurface?
-    private var flowed: Flowed?
+    private var flowed: SetChapter?
     private var previousButton: UIButton?
     private var nextButton: UIButton?
 
@@ -92,16 +89,8 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     }
 
     func redraw() {
-        for (k, surface) in surfaces.enumerated() {
-            guard let paged = shown[k]?.paged else { continue }
-            surface.marks = paged.marks
-            surface.found = paged.found
-        }
-        if let tall, let flowed {
-            tall.marks = flowed.marks
-            tall.found = flowed.found
-            tall.setNeedsDisplay()
-        }
+        for (k, surface) in surfaces.enumerated() { if let sheet = surface.sheet { surface.show(sheet, marks: reader.marks(on: sheet.layout), look: reader.look, now: k == 1) } }
+        if let tall, let sheet = tall.sheet { tall.show(tall: sheet, marks: reader.marks(on: sheet.layout), look: reader.look) }
     }
 
     func clearSelection() {
@@ -125,66 +114,25 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     private func showPages() {
         scroller.isHidden = true
         pager.isHidden = false
-        guard let paged = reader.paged else { return }
-        let page = reader.pageNumber
-        let before: (Paged, Int)? = page > 0 ? (paged, page - 1) : reader.neighbour(-1).map { ($0, $0.count - 1) }
-        let after: (Paged, Int)? = page + 1 < paged.count ? (paged, page + 1) : reader.neighbour(1).map { ($0, 0) }
-        let wanted = [before, (paged, page), after]
-        // Reuse a surface already showing a wanted page: turning a page moves drawn pages, it doesn't redraw them.
-        var next: [Surface?] = [nil, nil, nil]
-        var free = surfaces
-        var nextShown: [(paged: Paged, page: Int)?] = [nil, nil, nil]
-        for (k, want) in wanted.enumerated() {
-            guard let (p, n) = want else { continue }
-            if let i = shown.firstIndex(where: { $0?.paged === p && $0?.page == n }), let j = free.firstIndex(where: { $0 === surfaces[i] }) {
-                next[k] = free.remove(at: j)
-                nextShown[k] = (p, n)
-            }
-        }
-        var later: [() -> Void] = []
-        for k in 0..<3 where next[k] == nil {
-            let surface = free.removeFirst()
-            next[k] = surface
-            if let (p, n) = wanted[k] {
-                // The page showing is drawn now; one beside it, the frame after, so a turn only moves drawn pages.
-                if k == 1 { fill(surface, p, n) } else { later.append { [weak self] in self?.fill(surface, p, n) } }
-                nextShown[k] = (p, n)
-            } else {
-                surface.columns = []
-                surface.range = NSRange(location: 0, length: 0)
-            }
-        }
-        surfaces = next.map { $0! }
-        shown = nextShown
+        guard let slots = Slots(reader) else { return }
+        surfaces = Slots.place(surfaces, showing: { $0.sheet.map { ($0.layout, $0.page) } }, in: slots.pages)
         let w = bounds.width, h = bounds.height
-        for (k, surface) in surfaces.enumerated() {
+        // The page showing is there now; the ones beside it as soon as they're drawn, which no turn waits for.
+        for k in [1, 0, 2] {
+            let surface = surfaces[k]
             surface.frame = CGRect(x: CGFloat(k) * w, y: 0, width: w, height: h)
+            surface.show(slots.pages[k].map { Sheet($0.layout, page: $0.page) }, marks: slots.pages[k].map { reader.marks(on: $0.layout) } ?? [], look: reader.look, now: k == 1)
             if k != 1 { surface.clearSelection() }
+            surface.accessibilityIdentifier = k == 1 ? "reader.text" : nil
         }
-        surfaces[1].accessibilityIdentifier = "reader.text"
-        surfaces[0].accessibilityIdentifier = nil
-        surfaces[2].accessibilityIdentifier = nil
-        recentre(hasBefore: before != nil || reader.chapter > 0, hasAfter: after != nil || reader.chapter + 1 < reader.publication.chapters.count)
-        shows += 1
-        let show = shows
-        // Unless the pages have moved on again by then.
-        if !later.isEmpty { DispatchQueue.main.async { [weak self] in if self?.shows == show { later.forEach { $0() } } } }
-    }
-
-    private func fill(_ surface: Surface, _ paged: Paged, _ page: Int) {
-        let p = paged.pages[page]
-        surface.chapter = paged.chapter
-        surface.range = p.range
-        surface.marks = paged.marks
-        surface.found = paged.found
-        surface.columns = p.columns.enumerated().map { ($1, paged.geometry.columnOrigin($0)) }
+        recentre(left: slots.pages[0] != nil || reader.canTurn(reader.backwards ? 1 : -1), right: slots.pages[2] != nil || reader.canTurn(reader.backwards ? -1 : 1))
     }
 
     /// Puts the page showing in the middle slot, without the move counting as a swipe.
-    private func recentre(hasBefore: Bool, hasAfter: Bool) {
+    private func recentre(left: Bool, right: Bool) {
         let w = bounds.width
         recentring = true
-        pager.contentInset = UIEdgeInsets(top: 0, left: hasBefore ? 0 : -w, bottom: 0, right: hasAfter ? 0 : -w)
+        pager.contentInset = UIEdgeInsets(top: 0, left: left ? 0 : -w, bottom: 0, right: right ? 0 : -w)
         pager.contentOffset = CGPoint(x: w, y: 0)
         recentring = false
     }
@@ -211,7 +159,7 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     private func settle() {
         let slot = Int((pager.contentOffset.x / max(1, bounds.width)).rounded())
         guard slot != 1, let paged = reader.paged else { return }
-        let direction = slot > 1 ? 1 : -1
+        let direction = (slot > 1) != reader.backwards ? 1 : -1
         let next = reader.pageNumber + direction
         if next >= 0, next < paged.count { reader.turnTo(next) } else { reader.crossed(direction) }
     }
@@ -232,10 +180,6 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
             scroller.addSubview(surface)
             tall = surface
             self.flowed = flowed
-            surface.chapter = flowed.chapter
-            surface.range = NSRange(location: 0, length: flowed.chapter.length)
-            surface.marks = flowed.marks
-            surface.found = flowed.found
             previousButton = flowed.chapter.index > 0 ? button("Previous: " + (reader.title(of: flowed.chapter.index - 1) ?? "Previous Chapter"), -1) : nil
             nextButton = flowed.chapter.index + 1 < reader.publication.chapters.count ? button("Next: " + (reader.title(of: flowed.chapter.index + 1) ?? "Next Chapter"), 1) : nil
             placeTall()
@@ -251,11 +195,11 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     /// The tall surface centred in the scroll, with the way back above it and the way on below.
     private func placeTall() {
         guard let tall, let flowed else { return }
-        let side = max(0, (bounds.width - flowed.width) / 2)
+        let side = max(0, (bounds.width - flowed.geometry.column) / 2)
         let top: CGFloat = previousButton == nil ? 22 : 80
         tall.frame = CGRect(x: 0, y: top, width: bounds.width, height: ceil(flowed.height) + 8)
-        tall.columns = [(flowed.lines, CGPoint(x: side, y: 0))]
-        let width = min(flowed.width, 520)
+        tall.show(tall: Sheet(tall: flowed, x: side), marks: reader.marks(on: flowed), look: reader.look)
+        let width = min(flowed.geometry.column, 520)
         previousButton?.frame = CGRect(x: (bounds.width - width) / 2, y: 16, width: width, height: 46)
         nextButton?.frame = CGRect(x: (bounds.width - width) / 2, y: tall.frame.maxY + 24, width: width, height: 46)
         scroller.contentSize = CGSize(width: bounds.width, height: tall.frame.maxY + (nextButton == nil ? 40 : 96))
@@ -265,7 +209,7 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
         var configuration = UIButton.Configuration.gray()
         configuration.title = title
         configuration.cornerStyle = .large
-        configuration.baseForegroundColor = PlatformColor(hex: reader.colors.link)
+        configuration.baseForegroundColor = UIColor(Color(hex6: reader.colors.link))
         configuration.titleLineBreakMode = .byTruncatingTail
         let b = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in self?.reader.turnChapter(direction) })
         b.accessibilityIdentifier = direction > 0 ? "reader.nextChapter" : "reader.previousChapter"
@@ -277,8 +221,7 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     private func scrollRested(moved: Bool = true) {
         guard let tall, let flowed else { return }
         let y = scroller.contentOffset.y - tall.frame.minY + 8
-        let k = flowed.line(at: max(0, y))
-        let top = flowed.lines.isEmpty ? 0 : flowed.lines[k].line.range.location
+        let top = flowed.offset(at: max(0, y))
         let height = max(1, scroller.contentSize.height)
         let end = scroller.contentOffset.y + scroller.bounds.height >= scroller.contentSize.height - 4
         reader.scrolled(top: top, fraction: min(1, max(0, scroller.contentOffset.y / height)), span: min(1, scroller.bounds.height / height), end: end, moved: moved)
@@ -343,13 +286,12 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
         let point = gesture.location(in: self)
         let surface: Surface? = reader.paging ? surfaces[1] : tall
         if let surface, let chapter = surface.chapter, let (index, on) = surface.character(at: gesture.location(in: surface)), on {
-            if let url = chapter.text.attribute(.link, at: index, effectiveRange: nil) as? URL {
+            if let url = chapter.link(at: index) {
                 reader.follow(url)
                 return
             }
-            let marks = reader.paging ? (reader.paged?.marks ?? []) : (flowed?.marks ?? [])
-            if let mark = marks.last(where: { NSLocationInRange(index, $0.range) }) {
-                reader.tappedMark(mark.id, rect: surface.convert(surface.bounds(of: mark.range), to: self))
+            if let mark = surface.marks.last(where: { !$0.id.isEmpty && $0.range.contains(index) }) {
+                reader.tappedMark(mark.id, rect: surface.convert(surface.bounds(of: NSRange(mark.range)), to: self))
                 return
             }
         }

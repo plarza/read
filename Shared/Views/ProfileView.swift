@@ -20,13 +20,9 @@ struct ProfileView: View {
                         LabeledContent("Books", value: model.library.books.count.formatted()).frame(minHeight: Design.row)
                         Hairline()
                         LabeledContent("On This Device", value: Int64(size).formatted(.byteCount(style: .file))).frame(minHeight: Design.row)
-                        if let usage = sync.usage {
+                        if account.profile != nil, sync.sending > 0 {
                             Hairline()
-                            VStack(alignment: .leading, spacing: 8) {
-                                LabeledContent("In Your Account", value: "\(Int64(usage.used).formatted(.byteCount(style: .file))) of \(Int64(usage.quota).formatted(.byteCount(style: .file)))")
-                                ProgressLine(value: Double(usage.used) / Double(max(usage.quota, 1)), height: 4)
-                            }
-                            .padding(.vertical, 12)
+                            LabeledContent("Still to Send", value: sync.sending == 1 ? "1 file" : "\(sync.sending) files").frame(minHeight: Design.row)
                         }
                     }
 
@@ -60,8 +56,9 @@ struct ProfileView: View {
         if account.profile == nil { return sync.problem }
         if account.profile?.isSample == true { return "The sample account doesn't sync" }
         if let problem = sync.problem { return "Not syncing: \(problem)" }
-        if sync.running { return sync.moved > 0 ? "Syncing · \(sync.moved) files moved" : "Syncing…" }
-        let waiting = sync.waiting > 0 ? " · \(sync.waiting) downloading" : ""
+        if model.library.importing { return "Bringing your library over…" }
+        if sync.running { return "Syncing…" }
+        let waiting = model.library.waiting > 0 ? " · \(model.library.waiting) still to come from another device" : ""
         guard let last = sync.lastSynced else { return "Not synced yet" }
         return "Synced \(last.formatted(.relative(presentation: .named)))\(waiting)"
     }

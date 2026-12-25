@@ -1,6 +1,11 @@
 import Observation
 import PDFKit
 import SwiftUI
+#if os(macOS)
+private typealias PlatformColor = NSColor
+#else
+private typealias PlatformColor = UIColor
+#endif
 
 /// A PDF open for reading, in PDFKit. Its pages are the book's own, so the typeface and paper settings don't
 /// apply; the place, highlights, bookmarks and search work as they do in an EPUB.
@@ -64,7 +69,7 @@ final class PDFReader {
         }
         if let root = document.outlineRoot { walk(root, level: 0) }
         contents = lines
-        pageIndex = Self.page(of: book.place.value?.anchor) ?? Int((book.place.value?.progress ?? 0) * Double(max(0, document.pageCount - 1)))
+        pageIndex = Self.page(of: book.place?.anchor) ?? Int((book.place?.progress ?? 0) * Double(max(0, document.pageCount - 1)))
         pageIndex = min(max(0, pageIndex), document.pageCount - 1)
         library.reader = self
     }
@@ -75,7 +80,7 @@ final class PDFReader {
 
     var progress: Double { pageCount > 1 ? Double(pageIndex) / Double(pageCount - 1) : 1 }
     var bookmarksHere: [String] {
-        library.book(id)?.bookmarks.filter { !$0.removed && Self.page(of: $0.anchor) == pageIndex }.map(\.id) ?? []
+        library.book(id)?.bookmarks.filter { Self.page(of: $0.anchor) == pageIndex }.map(\.id) ?? []
     }
 
     var chapterTitle: String? { contents.last { $0.page <= pageIndex }?.title }
@@ -88,7 +93,7 @@ final class PDFReader {
         self.view = view
         view.document = document
         if let page = document.page(at: pageIndex) { view.go(to: page) }
-        for highlight in library.book(id)?.highlights ?? [] where !highlight.removed { draw(highlight) }
+        for highlight in library.book(id)?.highlights ?? [] { draw(highlight) }
         if let (hit, query) = pending {
             pending = nil
             go(to: hit, query: query)
@@ -128,10 +133,7 @@ final class PDFReader {
     private func keep() {
         let place = Place(anchor: "page:\(pageIndex)", progress: progress, chapter: chapterTitle)
         let last = pageIndex >= pageCount - 1
-        library.keepPlace(id) { book in
-            book.place.set(place)
-            if last { book.finished.set(true) }
-        }
+        library.keepPlace(id, place, finished: last)
     }
 
     // MARK: The slider
@@ -234,8 +236,8 @@ final class PDFReader {
                 let text = (part.string ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 guard !text.isEmpty else { continue }
                 let at = pageCount > 1 ? Double(index) / Double(pageCount - 1) : 0
-                made.append(Highlight(id: UUID().uuidString.lowercased(), anchor: "page:\(index):\(range.location)-\(range.location + range.length)",
-                                      text: text, tint: tint, progress: at, made: .now, changed: .now))
+                made.append(Highlight(anchor: "page:\(index):\(range.location)-\(range.location + range.length)",
+                                      text: text, tint: tint, progress: at))
             }
         }
         guard !made.isEmpty else { return }
@@ -246,45 +248,28 @@ final class PDFReader {
     }
 
     func recolor(_ highlight: String, _ tint: Tint) {
-        library.update(id) { book in
-            guard let i = book.highlights.firstIndex(where: { $0.id == highlight }) else { return }
-            book.highlights[i].tint = tint
-            book.highlights[i].changed = .now
-        }
+        library.update(id) { if let i = $0.highlights.firstIndex(where: { $0.id == highlight }) { $0.highlights[i].tint = tint } }
         redraw()
     }
 
     func remove(highlight: String) {
-        library.update(id) { book in
-            guard let i = book.highlights.firstIndex(where: { $0.id == highlight }) else { return }
-            book.highlights[i].removed = true
-            book.highlights[i].changed = .now
-        }
+        library.update(id) { $0.highlights.removeAll { $0.id == highlight } }
         tapped = nil
         redraw()
     }
 
     func remove(bookmark: String) {
-        library.update(id) { book in
-            guard let i = book.bookmarks.firstIndex(where: { $0.id == bookmark }) else { return }
-            book.bookmarks[i].removed = true
-            book.bookmarks[i].changed = .now
-        }
+        library.update(id) { $0.bookmarks.removeAll { $0.id == bookmark } }
     }
 
     func toggleBookmark() {
         let here = bookmarksHere
         if !here.isEmpty {
-            library.update(id) { book in
-                for i in book.bookmarks.indices where here.contains(book.bookmarks[i].id) {
-                    book.bookmarks[i].removed = true
-                    book.bookmarks[i].changed = .now
-                }
-            }
+            library.update(id) { $0.bookmarks.removeAll { here.contains($0.id) } }
         } else {
             let words = (document.page(at: pageIndex)?.string ?? "").split(whereSeparator: \.isWhitespace).prefix(24).joined(separator: " ")
-            let mark = Bookmark(id: UUID().uuidString.lowercased(), anchor: "page:\(pageIndex)", text: String(words.prefix(120)),
-                                progress: progress, made: .now, changed: .now)
+            let mark = Bookmark(anchor: "page:\(pageIndex)", text: String(words.prefix(120)),
+                                progress: progress)
             library.update(id) { $0.bookmarks.append(mark) }
         }
     }
@@ -293,7 +278,7 @@ final class PDFReader {
     func redraw() {
         for annotations in marks.values { for annotation in annotations { annotation.page?.removeAnnotation(annotation) } }
         marks = [:]
-        for highlight in library.book(id)?.highlights ?? [] where !highlight.removed { draw(highlight) }
+        for highlight in library.book(id)?.highlights ?? [] { draw(highlight) }
     }
 
     func clearSelection() {

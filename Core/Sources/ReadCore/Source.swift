@@ -71,8 +71,11 @@ public final class Source: @unchecked Sendable {
         return builder.build()
     }
 
+    /// A chapter's words, for a search: each where it is in the chapter's characters, whatever the look.
+    public func words(_ index: Int) -> String { chapter(index, Look())?.words ?? "" }
+
     /// A chapter laid out as pages, or as one tall column for a scroll.
-    public func layout(_ chapter: Chapter, _ geometry: Geometry, _ look: Look, scroll: Bool = false) -> Layout { Layout(chapter, geometry, setter(look), scroll: scroll) }
+    public func layout(_ chapter: Chapter, _ geometry: Geometry, _ look: Look, scroll: Bool = false) -> SetChapter { SetChapter(chapter, geometry, setter(look), scroll: scroll) }
 
     /// The sheets a chapter links to, and those in it.
     private func sheet(_ m: Markup, _ base: String) -> Sheet {

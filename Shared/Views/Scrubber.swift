@@ -51,7 +51,7 @@ struct Scrubber: View {
                 Text(page.map { "p \($0.page + 1) of \($0.of) · \(at.percent)" } ?? at.percent)
                     .font(.footnote)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.7))
                     .lineLimit(1)
             }
             .accessibilityHidden(true)
@@ -62,6 +62,7 @@ struct Scrubber: View {
                 .accessibilityHidden(true)
             bar(at: at, parts: parts, current: part)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)

@@ -1,3 +1,4 @@
+import ReadCore
 import SwiftUI
 
 /// How a book is set on this device: kept in preferences, not synced, since a phone and a Mac want different sizes.
@@ -27,7 +28,7 @@ nonisolated struct Typography: Equatable, Sendable {
     static let standardMargin = 26.0
     #endif
     static let sizes = 12.0...36.0
-    static let standardWidth = 34.0
+    static let standardWidth = Geometry.standardMeasure
     static let full = Double.infinity
     static let key = "typography"
 
@@ -71,58 +72,7 @@ extension Typography: RawRepresentable {
     }
 }
 
-/// The typeface a book is read in. Each is on every iPhone and Mac.
-nonisolated enum Face: String, Codable, Sendable, CaseIterable, Identifiable {
-    case original, newYork, iowan, charter, palatino, georgia, athelas, baskerville, hoefler, cochin, didot, bodoni, times
-    case sanFrancisco, rounded, avenir, seravek, optima, gillSans, futura, helvetica
-
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .original: "Original"
-        case .newYork: "New York"
-        case .sanFrancisco: "San Francisco"
-        case .rounded: "SF Rounded"
-        case .iowan: "Iowan"
-        case .hoefler: "Hoefler"
-        case .bodoni: "Bodoni"
-        case .times: "Times"
-        default: family ?? rawValue
-        }
-    }
-
-    /// The installed family, or nil for the system's own faces and the book's.
-    var family: String? {
-        switch self {
-        case .original, .newYork, .sanFrancisco, .rounded: nil
-        case .iowan: "Iowan Old Style"
-        case .charter: "Charter"
-        case .palatino: "Palatino"
-        case .georgia: "Georgia"
-        case .athelas: "Athelas"
-        case .baskerville: "Baskerville"
-        case .hoefler: "Hoefler Text"
-        case .cochin: "Cochin"
-        case .didot: "Didot"
-        case .bodoni: "Bodoni 72"
-        case .times: "Times New Roman"
-        case .avenir: "Avenir Next"
-        case .seravek: "Seravek"
-        case .optima: "Optima"
-        case .gillSans: "Gill Sans"
-        case .futura: "Futura"
-        case .helvetica: "Helvetica Neue"
-        }
-    }
-
-    var sans: Bool {
-        switch self {
-        case .sanFrancisco, .rounded, .avenir, .seravek, .optima, .gillSans, .futura, .helvetica: true
-        default: false
-        }
-    }
-
+extension Face {
     /// The same face for the picker's sample.
     func font(size: CGFloat) -> Font {
         if let family { return .custom(family, size: size) }

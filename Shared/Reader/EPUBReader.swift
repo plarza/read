@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import ReadCore
 import SwiftUI
 
 /// What shows an open EPUB on screen: pages side by side, or one chapter as a scroll.
@@ -15,8 +16,7 @@ protocol PageHost: AnyObject {
 }
 
 /// An EPUB open for reading: which chapter is set and where in it the reader is, and the book's place,
-/// highlights and bookmarks in the library. Chapters are set as text natively (`ChapterBuilder`) and laid out as
-/// pages (`Paged`) off the main thread; the neighbours of the one showing are made ahead, so turning into them
+/// highlights and bookmarks in the library. Chapters are set and laid out off the main thread; the neighbours of the one showing are made ahead, so turning into them
 /// is instant.
 @Observable
 final class EPUBReader {
@@ -27,7 +27,6 @@ final class EPUBReader {
         var fraction: Double
         /// In the page view's coordinates.
         var rect: CGRect
-        var range: NSRange
     }
 
     /// A highlight the reader tapped, and where it is on the page.
@@ -42,12 +41,12 @@ final class EPUBReader {
         case anchor(String)
         case fragment(String)
         case fraction(Double)
-        case found(SearchQuery, ordinal: Int)
+        case found(Range<Int>)
     }
 
     let id: String
     let epub: EPUB
-    @ObservationIgnored let source: BookSource
+    @ObservationIgnored let source: Source
     var publication: Publication { epub.publication }
 
     private(set) var chapter = 0
@@ -86,17 +85,19 @@ final class EPUBReader {
     @ObservationIgnored private(set) var geometry: Geometry?
 
     /// The chapter showing: laid out as pages, or as one column for a scroll.
-    @ObservationIgnored private(set) var paged: Paged?
-    @ObservationIgnored private(set) var flowed: Flowed?
+    @ObservationIgnored private(set) var paged: SetChapter?
+    @ObservationIgnored private(set) var flowed: SetChapter?
     @ObservationIgnored private(set) var text: Chapter?
     /// Chapters set for the current look, and laid out for the current geometry, around the one showing.
     @ObservationIgnored private var built: [Int: Chapter] = [:]
-    @ObservationIgnored private var laid: [Int: Paged] = [:]
-    @ObservationIgnored private var flows: [Int: Flowed] = [:]
+    @ObservationIgnored private var laid: [Int: SetChapter] = [:]
+    @ObservationIgnored private var flows: [Int: SetChapter] = [:]
     @ObservationIgnored private var making: Set<Int> = []
     /// Counts loads, so a chapter that finishes after a newer one was asked for isn't shown.
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private(set) var found: NSRange?
+    @ObservationIgnored private(set) var found: Range<Int>?
+    /// Each chapter's highlights as ranges of its text, until they change.
+    @ObservationIgnored private var marked: [Int: (chapter: Chapter, marks: [Mark])] = [:]
 
     /// The reader's place: the words at the top of the page. Only moving changes it; laying the text out again
     /// goes back to it.
@@ -123,43 +124,44 @@ final class EPUBReader {
     init(book: Book, file: URL, library: Library, typography: Typography, colors: PaperColors) throws {
         id = book.id
         epub = try EPUB(url: file)
-        source = BookSource(epub: epub, id: book.id)
+        source = Source(epub, id: book.id)
         self.library = library
         self.typography = typography
         self.colors = colors
         language = Details.language(epub.publication.language) ?? book.language ?? "en"
         look = Self.look(typography, colors, language: language)
-        starts = epub.publication.starts
+        starts = Array(epub.publication.starts.dropLast())
         progress = book.progress
         library.reader = self
-        #if DEBUG || BENCH
-        Bench.reader = self
-        Bench.event("made")
-        #endif
-        open(book.place.value)
+        open(book.place)
     }
 
     private static func look(_ t: Typography, _ c: PaperColors, language: String) -> Look {
-        Look(face: t.face, size: t.size, leading: t.leading, justify: t.justify, hyphens: t.hyphens, ink: c.ink, link: c.link,
-             dark: c.dark, language: language)
+        var look = Look()
+        (look.face, look.size, look.leading, look.justify, look.hyphens) = (t.face, t.size, t.leading, t.justify, t.hyphens)
+        (look.ink, look.link, look.dark, look.language) = (c.ink, c.link, c.dark, language)
+        return look
     }
 
     var paging: Bool { typography.mode == .pages }
+    /// Its pages go from right to left.
+    var backwards: Bool { publication.rightToLeft }
+    /// There's a page after this one (1), or before it (-1), in this chapter or another.
+    func canTurn(_ direction: Int) -> Bool {
+        direction > 0 ? pageNumber + 1 < pageCount || chapter + 1 < publication.chapters.count : pageNumber > 0 || chapter > 0
+    }
 
     // MARK: Going places
 
     /// Opens the book where it was left, or at its start.
     func open(_ place: Place?) {
-        guard let place else { return load(firstChapter, .start) }
+        guard let place else { return load(publication.first, .start) }
         if let chapter = CFI.chapter(of: place.anchor), publication.chapters.indices.contains(chapter) {
             load(chapter, .anchor(place.anchor))
         } else {
             go(progress: place.progress)
         }
     }
-
-    /// The first chapter of the main flow: books often open with a cover page that's all picture.
-    private var firstChapter: Int { publication.chapters.firstIndex { $0.linear } ?? 0 }
 
     func go(progress: Double) {
         let (chapter, fraction) = position(progress)
@@ -225,15 +227,13 @@ final class EPUBReader {
 
     func go(to hit: SearchHit, query: SearchQuery) {
         showingFound = true
-        load(hit.part, .found(query, ordinal: hit.ordinal))
+        load(hit.part, .found(hit.range))
     }
 
     func clearFound() {
         guard showingFound || found != nil else { return }
         showingFound = false
         found = nil
-        paged?.found = nil
-        flowed?.found = nil
         host?.redraw()
     }
 
@@ -271,7 +271,7 @@ final class EPUBReader {
     func turnTo(_ page: Int) {
         guard let paged, paged.pages.indices.contains(page) else { return }
         pageNumber = page
-        paged.forget(awayFrom: page)
+        paged.forget(awayFrom: paged.pages[page].range)
         selection = nil
         tapped = nil
         take()
@@ -289,7 +289,7 @@ final class EPUBReader {
     }
 
     /// The chapter before or after the one showing, laid out, if it's ready: for a swipe that runs on into it.
-    func neighbour(_ direction: Int) -> Paged? {
+    func neighbour(_ direction: Int) -> SetChapter? {
         let k = chapter + direction
         guard publication.chapters.indices.contains(k) else { return nil }
         return laid[k]
@@ -332,52 +332,42 @@ final class EPUBReader {
                 return
             }
             guard generation == self.generation else { return }
-            if let paged = made.paged { show(paged, target) } else if let flowed = made.flowed { show(flow: flowed, target) }
+            if paging { show(made, target) } else { show(flow: made, target) }
         }
     }
 
     /// Sets a chapter and lays it out, off the main thread, and keeps it if the look and size still stand.
-    private func make(_ index: Int, geometry: Geometry, priority: TaskPriority) async -> (paged: Paged?, flowed: Flowed?)? {
-        let (source, look, paging, language, ready) = (source, look, paging, language, built[index])
-        let made = await Task.detached(priority: priority) { () -> (Chapter, Paged?, Flowed?)? in
-            guard let chapter = ready ?? source.chapter(index, look: look) else { return nil }
-            if paging { return (chapter, Paged(chapter: chapter, geometry: geometry, language: language), nil) }
-            return (chapter, nil, Flowed(chapter: chapter, width: geometry.column, tallest: geometry.height * 0.85, language: language))
+    private func make(_ index: Int, geometry: Geometry, priority: TaskPriority) async -> SetChapter? {
+        let (source, look, paging, ready) = (source, look, paging, built[index])
+        let made = await Task.detached(priority: priority) { () -> SetChapter? in
+            guard let chapter = ready ?? source.chapter(index, look) else { return nil }
+            return source.layout(chapter, geometry, look, scroll: !paging)
         }.value
         guard let made, look == self.look, geometry == self.geometry, paging == self.paging else { return nil }
-        built[index] = made.0
-        if let paged = made.1 {
-            paged.marks = marks(for: made.0)
-            laid[index] = paged
-        }
-        if let flowed = made.2 {
-            flowed.marks = marks(for: made.0)
-            flows[index] = flowed
-        }
-        return (made.1, made.2)
+        built[index] = made.chapter
+        if paging { laid[index] = made } else { flows[index] = made }
+        return made
     }
 
-    private func show(_ paged: Paged, _ target: Target) {
+    private func show(_ paged: SetChapter, _ target: Target) {
         self.paged = paged
         flowed = nil
         text = paged.chapter
         pageCount = paged.count
         found = nil
         let offset = offset(for: target, in: paged.chapter)
-        paged.found = found
         pageNumber = target.isEnd ? paged.count - 1 : paged.page(of: offset)
         repaint()
         arrived(target)
         makeNeighbours()
     }
 
-    private func show(flow: Flowed, _ target: Target) {
+    private func show(flow: SetChapter, _ target: Target) {
         paged = nil
         flowed = flow
         text = flow.chapter
         found = nil
         scrollTop = target.isEnd ? flow.chapter.length : offset(for: target, in: flow.chapter)
-        flow.found = found
         pageNumber = 0
         repaint()
         arrived(target)
@@ -386,7 +376,6 @@ final class EPUBReader {
 
     /// Shown, and the place taken: from the words a jump named, else from the page.
     private func arrived(_ target: Target) {
-        let first = !shown
         shown = true
         selection = nil
         tapped = nil
@@ -400,11 +389,6 @@ final class EPUBReader {
         }
         host?.show()
         Log.note("reader: chapter \(chapter) shown, \(pageCount) pages")
-        #if DEBUG || BENCH
-        Bench.event("ready")
-        Bench.event("shown")
-        #endif
-        _ = first
         report()
     }
 
@@ -431,22 +415,13 @@ final class EPUBReader {
         switch target {
         case .start: return 0
         case .end: return max(0, chapter.length - 1)
-        case .anchor(let cfi):
-            guard let parsed = CFI.parse(cfi) else { return 0 }
-            return chapter.offset(CFI.resolve(parsed.start, root: chapter.root))
-        case .fragment(let id):
-            return chapter.offset(id: id) ?? 0
-        case .fraction(let f):
-            return min(max(0, chapter.length - 1), Int(Double(chapter.length) * f))
-        case .found(let query, let ordinal):
-            guard let regex = query.regex else { return 0 }
-            let words = chapter.words as NSString
-            let all = regex.matches(in: chapter.words, range: NSRange(location: 0, length: words.length)).map(\.range)
-            guard !all.isEmpty else { return 0 }
-            let pick = all[max(0, min(all.count - 1, ordinal))]
-            found = pick
+        case .anchor(let cfi): return chapter.range(of: cfi)?.lowerBound ?? 0
+        case .fragment(let id): return chapter.offset(id: id) ?? 0
+        case .fraction(let f): return min(max(0, chapter.length - 1), Int(Double(chapter.length) * f))
+        case .found(let range):
+            found = range.clamped(to: 0..<chapter.length)
             showingFound = true
-            return pick.location
+            return found!.lowerBound
         }
     }
 
@@ -455,8 +430,8 @@ final class EPUBReader {
     /// The place, from the first words on the page.
     private func take() {
         guard let chapter = text else { return }
-        let start: Int = paging ? (paged?.pages[safe: pageNumber]?.range.location ?? 0) : scrollTop
-        anchor = chapter.position(start).map { CFI.point(chapter: chapter.index, $0) } ?? "epubcfi(/6/\((chapter.index + 1) * 2)!/4)"
+        let start: Int = paging ? (paged?.pages[safe: pageNumber]?.range.lowerBound ?? 0) : scrollTop
+        anchor = chapter.anchor(at: start)
         line(at: start, in: chapter)
         measure(from: start)
     }
@@ -465,7 +440,7 @@ final class EPUBReader {
     private func line(at start: Int, in chapter: Chapter) {
         let lines = publication.contents
             .filter { publication.chapter(path: $0.path) == chapter.index }
-            .map { (entry: $0, at: $0.fragment.flatMap(chapter.offset(id:)) ?? 0) }
+            .map { (entry: $0, at: $0.fragment.flatMap { chapter.offset(id: $0) } ?? 0) }
         // Before the file's first line (or in a file with none), the place is still under the line before.
         lineTitle = (chapter.index, lines.last { $0.at <= start }?.entry.title ?? title(of: lines.isEmpty ? chapter.index : chapter.index - 1))
         lineEnd = lines.first { $0.at > start }?.at
@@ -475,15 +450,14 @@ final class EPUBReader {
     /// and its first words.
     private func measure(from start: Int) {
         guard let chapter = text else { return }
-        let words = chapter.words as NSString
-        let from = min(start, words.length)
-        self.words = words.substring(with: NSRange(location: from, length: min(400, words.length - from)))
+        let from = min(start, chapter.length)
+        self.words = chapter.text(from..<min(chapter.length, from + 400)).replacing("\u{FFFC}", with: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(120).description
         if paging, let paged {
             // By characters, not pages: the same place is the same fraction at any size.
             fraction = Double(start) / Double(max(1, chapter.length))
             span = 1 / Double(max(1, paged.count))
-            atEnd = pageNumber >= paged.count - 1 && chapter.index == (publication.chapters.lastIndex { $0.linear } ?? publication.chapters.count - 1)
+            atEnd = pageNumber >= paged.count - 1 && chapter.index == publication.last
         }
     }
 
@@ -491,14 +465,14 @@ final class EPUBReader {
     func scrolled(top: Int, fraction: Double, span: Double, end: Bool, moved: Bool = true) {
         self.fraction = fraction
         self.span = span
-        if let flowed, let geometry { flowed.forget(awayFrom: flowed.y(of: top), screen: geometry.height) }
+        flowed?.forget(awayFrom: top..<top + 1)
         if moved {
             scrollTop = top
             selection = nil
             tapped = nil
             take()
         }
-        atEnd = end && chapter == (publication.chapters.lastIndex { $0.linear } ?? publication.chapters.count - 1)
+        atEnd = end && chapter == publication.last
         report()
     }
 
@@ -517,24 +491,20 @@ final class EPUBReader {
             landed = here
         }
         if Self.traces { Log.note("reader: page \(pageNumber + 1) of \(pageCount), \(anchor)") }
-        #if DEBUG || BENCH
-        Bench.event("place")
-        #endif
         // Opening a book never read isn't reading it: its place is kept once you move from where it opened.
         let first = !reported
         reported = true
-        if first, library.book(id)?.place.value == nil { return }
+        if first, library.book(id)?.place == nil { return }
         if !scrubbing { keep() }
     }
 
     private func bookmarksOnPage() -> [String] {
         guard let chapter = text, let book = library.book(id) else { return [] }
-        let range: NSRange = paging ? (paged?.pages[safe: pageNumber]?.range ?? NSRange()) : host.map { _ in NSRange(location: scrollTop, length: Int(Double(chapter.length) * span)) } ?? NSRange()
-        return book.bookmarks.filter { !$0.removed && CFI.chapter(of: $0.anchor) == chapter.index }.compactMap { mark in
-            guard let parsed = CFI.parse(mark.anchor) else { return nil }
-            let at = chapter.offset(CFI.resolve(parsed.start, root: chapter.root))
-            return NSLocationInRange(at, range) || (range.length == 0 && at == range.location) ? mark.id : nil
-        }
+        let range = paging ? paged?.pages[safe: pageNumber]?.range ?? 0..<0 : scrollTop..<scrollTop + max(1, Int(Double(chapter.length) * span))
+        return book.bookmarks.filter { mark in
+            guard CFI.chapter(of: mark.anchor) == chapter.index, let at = chapter.range(of: mark.anchor)?.lowerBound else { return false }
+            return range.contains(at) || (range.isEmpty && at == range.lowerBound)
+        }.map(\.id)
     }
 
     // MARK: Looks
@@ -568,7 +538,7 @@ final class EPUBReader {
             self.geometry = geometry
             laid.removeAll()
         }
-        laid = laid.filter { $0.value.chapter.text === built[$0.key]?.text }
+        laid = laid.filter { $0.value.chapter === built[$0.key] }
         let target: Target = anchor.isEmpty ? (shown ? .fraction(fraction) : lastTarget) : .anchor(anchor)
         load(chapter, shown ? target : lastTarget)
     }
@@ -623,23 +593,11 @@ final class EPUBReader {
 
     /// The page view's selection changed: its characters in the chapter, and where it is on screen.
     func selected(_ range: NSRange?, rect: CGRect) {
-        guard let range, range.length > 0, let chapter = text, let start = chapter.position(range.location),
-              let end = endPosition(NSMaxRange(range), in: chapter) else {
-            selection = nil
-            return
-        }
-        let words = (chapter.text.string as NSString).substring(with: range).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !words.isEmpty else { selection = nil; return }
-        selection = Selection(text: words, anchor: CFI.range(chapter: chapter.index, start, end),
-                              fraction: Double(range.location) / Double(max(1, chapter.length)), rect: rect, range: range)
+        guard let range = range.flatMap({ Range($0) }), !range.isEmpty, let chapter = text, let anchor = chapter.anchor(of: range) else { return selection = nil }
+        let words = chapter.text(range).replacing("\u{FFFC}", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !words.isEmpty else { return selection = nil }
+        selection = Selection(text: words, anchor: anchor, fraction: Double(range.lowerBound) / Double(max(1, chapter.length)), rect: rect)
         tapped = nil
-    }
-
-    /// The place just after the last selected character.
-    private func endPosition(_ offset: Int, in chapter: Chapter) -> CFI.Position? {
-        guard offset > 0, let last = chapter.position(offset - 1) else { return chapter.position(offset) }
-        if case .text(let node, let k) = last { return .text(node, k + 1) }
-        return last
     }
 
     /// A tap on a highlight.
@@ -658,96 +616,70 @@ final class EPUBReader {
 
     // MARK: Highlights and bookmarks
 
-    func highlight(_ tint: Tint) async {
+    func highlight(_ tint: Tint) {
         guard let selection else { return }
-        let id = UUID().uuidString.lowercased()
         let at = progress(chapter: chapter, fraction: selection.fraction)
-        library.update(self.id) {
-            $0.highlights.append(Highlight(id: id, anchor: selection.anchor, text: selection.text, tint: tint, progress: at, made: .now, changed: .now))
-        }
+        library.update(id) { $0.highlights.append(Highlight(anchor: selection.anchor, text: selection.text, tint: tint, progress: at)) }
         clearSelection()
         repaint()
     }
 
     func recolor(_ highlight: String, _ tint: Tint) {
-        library.update(id) { book in
-            guard let i = book.highlights.firstIndex(where: { $0.id == highlight }) else { return }
-            book.highlights[i].tint = tint
-            book.highlights[i].changed = .now
-        }
+        library.update(id) { if let i = $0.highlights.firstIndex(where: { $0.id == highlight }) { $0.highlights[i].tint = tint } }
         repaint()
     }
 
     func remove(highlight: String) {
-        library.update(id) { book in
-            guard let i = book.highlights.firstIndex(where: { $0.id == highlight }) else { return }
-            book.highlights[i].removed = true
-            book.highlights[i].changed = .now
-        }
+        library.update(id) { $0.highlights.removeAll { $0.id == highlight } }
         tapped = nil
         repaint()
     }
 
     func remove(bookmark: String) {
-        library.update(id) { book in
-            guard let i = book.bookmarks.firstIndex(where: { $0.id == bookmark }) else { return }
-            book.bookmarks[i].removed = true
-            book.bookmarks[i].changed = .now
-        }
+        library.update(id) { $0.bookmarks.removeAll { $0.id == bookmark } }
         repaint()
     }
 
     /// Marks the page showing, or unmarks it.
     func toggleBookmark() {
-        if !bookmarksHere.isEmpty {
-            let here = bookmarksHere
-            library.update(id) { book in
-                for i in book.bookmarks.indices where here.contains(book.bookmarks[i].id) {
-                    book.bookmarks[i].removed = true
-                    book.bookmarks[i].changed = .now
-                }
-            }
-        } else {
-            guard !anchor.isEmpty else { return }
-            let mark = Bookmark(id: UUID().uuidString.lowercased(), anchor: anchor, text: words, progress: progress, made: .now, changed: .now)
-            library.update(id) { $0.bookmarks.append(mark) }
+        let here = bookmarksHere
+        guard !here.isEmpty || !anchor.isEmpty else { return }
+        library.update(id) {
+            if here.isEmpty { $0.bookmarks.append(Bookmark(anchor: anchor, text: words, progress: progress)) } else { $0.bookmarks.removeAll { here.contains($0.id) } }
         }
         repaint()
     }
 
-    /// Draws the chapter's highlights again, after a change here or from another device, and says which
-    /// bookmarks are on the page.
+    /// Draws the chapter's highlights again, after a change here or from another device, and says which bookmarks are on the
+    /// page.
     func repaint() {
-        guard let chapter = text else { return }
-        let marks = marks(for: chapter)
-        paged?.marks = marks
-        paged?.found = found
-        flowed?.marks = marks
-        flowed?.found = found
-        for (k, other) in laid where k != chapter.index { other.marks = self.marks(for: other.chapter) }
+        marked = [:]
         host?.redraw()
         if shown { set(\.bookmarksHere, bookmarksOnPage()) }
     }
 
-    /// A chapter's highlights as ranges of its text, in their colours.
-    func marks(for chapter: Chapter) -> [Mark] {
-        guard let book = library.book(id) else { return [] }
-        return book.highlights.filter { !$0.removed && CFI.chapter(of: $0.anchor) == chapter.index }.compactMap { h in
-            guard let parsed = CFI.parse(h.anchor), let end = parsed.end else { return nil }
-            let a = chapter.offset(CFI.resolve(parsed.start, root: chapter.root))
-            let b = chapter.offset(CFI.resolve(end, root: chapter.root))
-            guard b > a else { return nil }
-            return Mark(range: NSRange(location: a, length: b - a), color: Self.color(h.tint, dark: colors.dark), id: h.id)
-        }
+    /// What's drawn under a chapter's words: its highlights in their colours, and the search result.
+    func marks(on layout: SetChapter) -> [Mark] {
+        let chapter = layout.chapter
+        let own = marked[chapter.index].flatMap { $0.chapter === chapter ? $0.marks : nil } ?? {
+            let marks: [Mark] = (library.book(id)?.highlights ?? []).compactMap { h in
+                guard CFI.chapter(of: h.anchor) == chapter.index, let range = chapter.range(of: h.anchor), !range.isEmpty else { return nil }
+                return Mark(range: range, color: Self.color(h.tint, dark: colors.dark), id: h.id)
+            }
+            marked[chapter.index] = (chapter, marks)
+            return marks
+        }()
+        guard let found, chapter === text else { return own }
+        return own + [Mark(range: found, color: CGColor(srgbRed: 1, green: 0.84, blue: 0.04, alpha: 0.5))]
     }
 
-    static func color(_ tint: Tint, dark: Bool) -> PlatformColor {
+    static func color(_ tint: Tint, dark: Bool) -> CGColor {
         switch tint {
-        case .yellow: dark ? PlatformColor(red: 1, green: 0.8, blue: 0, alpha: 0.46) : PlatformColor(red: 1, green: 0.84, blue: 0.04, alpha: 0.42)
-        case .green: dark ? PlatformColor(red: 0.19, green: 0.82, blue: 0.35, alpha: 0.44) : PlatformColor(red: 0.2, green: 0.78, blue: 0.35, alpha: 0.36)
-        case .blue: dark ? PlatformColor(red: 0.04, green: 0.52, blue: 1, alpha: 0.48) : PlatformColor(red: 0, green: 0.48, blue: 1, alpha: 0.28)
-        case .pink: dark ? PlatformColor(red: 1, green: 0.22, blue: 0.37, alpha: 0.46) : PlatformColor(red: 1, green: 0.18, blue: 0.33, alpha: 0.28)
-        case .purple: dark ? PlatformColor(red: 0.75, green: 0.35, blue: 0.95, alpha: 0.5) : PlatformColor(red: 0.69, green: 0.32, blue: 0.87, alpha: 0.3)
+        case .yellow: dark ? CGColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 0.46) : CGColor(srgbRed: 1, green: 0.84, blue: 0.04, alpha: 0.42)
+        case .green: dark ? CGColor(srgbRed: 0.19, green: 0.82, blue: 0.35, alpha: 0.44) : CGColor(srgbRed: 0.2, green: 0.78, blue: 0.35, alpha: 0.36)
+        case .blue: dark ? CGColor(srgbRed: 0.04, green: 0.52, blue: 1, alpha: 0.48) : CGColor(srgbRed: 0, green: 0.48, blue: 1, alpha: 0.28)
+        case .pink: dark ? CGColor(srgbRed: 1, green: 0.22, blue: 0.37, alpha: 0.46) : CGColor(srgbRed: 1, green: 0.18, blue: 0.33, alpha: 0.28)
+        case .purple: dark ? CGColor(srgbRed: 0.75, green: 0.35, blue: 0.95, alpha: 0.5) : CGColor(srgbRed: 0.69, green: 0.32, blue: 0.87, alpha: 0.3)
         }
     }
 
@@ -760,7 +692,7 @@ final class EPUBReader {
 
     /// A link on the page was followed.
     func follow(_ url: URL) {
-        guard let target = BookLinks.target(of: url) else {
+        guard let target = Source.target(of: url) else {
             if url.scheme == "http" || url.scheme == "https" || url.scheme == "mailto" { openOutside(url) }
             return
         }
@@ -773,14 +705,7 @@ final class EPUBReader {
     private func keep() {
         guard !anchor.isEmpty else { return }
         let place = Place(anchor: anchor, progress: progress, chapter: chapterTitle)
-        let atEnd = atEnd
-        library.keepPlace(id) { book in
-            // Still at the same words (opened there, laid out again, followed from another device): the place
-            // stands as it was set, so it never reads newer than a place another device moved on to since.
-            if book.place.value?.anchor != place.anchor { book.place.set(place) }
-            // Reaching the last page finishes a book. Going back doesn't unfinish it.
-            if atEnd { book.finished.set(true) }
-        }
+        library.keepPlace(id, place, finished: atEnd)
     }
 
     /// Sets an observed value only when it's different: setting it at all redraws every view that reads it.
@@ -794,6 +719,8 @@ extension EPUBReader: PlaceFollower {
     func follow(_ place: Place) {
         guard place.anchor != anchor, !scrubbing else { return }
         if Self.traces { Log.note("reader: another device read to \(place.progress)") }
+        // Back to where this one was is a tap away.
+        markReturn(replacing: true)
         open(place)
     }
 }

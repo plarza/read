@@ -25,17 +25,23 @@ struct ContentsPanel: View {
     var body: some View {
         let book = model.library.book(id)
         VStack(spacing: 0) {
-            Tabs(options: Tab.allCases.map { ($0, $0.rawValue) }, selection: $tab, identifier: "contents.tabs")
+            Tabs(options: Tab.allCases.map { tab in (tab, tab.rawValue + count(tab, book)) }, selection: $tab, identifier: "contents.tabs")
                 .padding(.horizontal, 16)
                 .padding(.top, Self.top)
                 .padding(.bottom, 10)
             Hairline()
             switch tab {
             case .contents: contents
-            case .highlights: highlights(book?.liveHighlights ?? [])
-            case .bookmarks: bookmarks(book?.liveBookmarks ?? [])
+            case .highlights: highlights(book?.highlights ?? [])
+            case .bookmarks: bookmarks(book?.bookmarks ?? [])
             }
         }
+    }
+
+    /// "Highlights 3": worth opening, or not.
+    private func count(_ tab: Tab, _ book: Book?) -> String {
+        let n = tab == .highlights ? book?.highlights.count ?? 0 : tab == .bookmarks ? book?.bookmarks.count ?? 0 : 0
+        return n > 0 ? " \(n)" : ""
     }
 
     // MARK: Contents
@@ -59,6 +65,10 @@ struct ContentsPanel: View {
                         .padding(.horizontal, 8)
                     }
                     .scrollIndicators(.never)
+                    #if os(iOS)
+                    // The last row fades before the sheet's round corners would cut it.
+                    .mask { VStack(spacing: 0) { Color.black; LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 48) }.ignoresSafeArea() }
+                    #endif
                     .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
                 }
             }
@@ -66,29 +76,36 @@ struct ContentsPanel: View {
     }
 
     private func contentsRow(_ line: OpenBook.Line, current: Bool) -> some View {
-        Button {
+        let read = !current && line.progress < open.progress
+        return Button {
             open.markReturn()
             open.go(line: line.id)
             done()
         } label: {
             HStack(spacing: 10) {
-                // The chapter you're in is marked, not painted.
-                Circle().fill(current ? Color(hex: accent) : .clear).frame(width: 6, height: 6)
+                // What you've read has a tick, the chapter you're in a mark: the list says how the book is going.
+                ZStack {
+                    Color.clear.frame(height: 1)
+                    if current { Circle().fill(Color(hex: accent)).frame(width: 8, height: 8) }
+                    else if read { Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.primary.opacity(0.4)).accessibilityLabel("Read") }
+                }
+                .frame(width: 14)
                 Text(line.title)
                     .font(line.level == 0 ? .body : .callout)
                     .fontWeight(current ? .semibold : line.level == 0 ? .regular : .regular)
-                    .foregroundStyle(line.level == 0 || current ? .primary : .secondary)
+                    .foregroundStyle(line.level == 0 || current ? Color.primary : Color.primary.opacity(0.7))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .padding(.leading, CGFloat(min(line.level, 3)) * 14)
                 Spacer(minLength: 12)
-                Text(line.progress.percent)
-                    .font(.footnote)
+                Text(current ? "You’re here" : line.progress.percent)
+                    .font(.footnote.weight(current ? .semibold : .regular))
                     .monospacedDigit()
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.primary.opacity(0.6))
             }
             .padding(.horizontal, 8)
             .frame(minHeight: Design.row)
+            .background(current ? AnyShapeStyle(.primary.opacity(0.06)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12))
         }
         .buttonStyle(RowStyle())
         .accessibilityIdentifier("contents.line.\(line.id)")
@@ -146,7 +163,7 @@ struct ContentsPanel: View {
                     Text("\(highlight.progress.percent) · \(highlight.made.formatted(.dateTime.day().month(.abbreviated).year()))")
                         .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.primary.opacity(0.6))
                 }
                 Spacer(minLength: 0)
             }
@@ -196,7 +213,7 @@ struct ContentsPanel: View {
                     Text("\(mark.progress.percent) · \(mark.made.formatted(.dateTime.day().month(.abbreviated).year()))")
                         .font(.caption)
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.primary.opacity(0.6))
                 }
                 Spacer(minLength: 0)
             }
@@ -211,7 +228,7 @@ struct ContentsPanel: View {
     private func groupHeader(_ title: String) -> some View {
         Text(title.isEmpty ? " " : title)
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary.opacity(0.7))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
@@ -273,7 +290,7 @@ struct BookSearchPanel: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Text(hits.count == 1 ? "1 match" : "\(hits.count) matches")
                         .font(.footnote)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.primary.opacity(0.6))
                         .padding(.horizontal, 8)
                         .padding(.top, 10)
                     ForEach(groups, id: \.part) { group in
@@ -296,7 +313,7 @@ struct BookSearchPanel: View {
                         } header: {
                             Text(heading(group.part))
                                 .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary.opacity(0.7))
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 8)
@@ -336,7 +353,7 @@ struct SearchField: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.subheadline.weight(.medium))
+            Image(systemName: "magnifyingglass").foregroundStyle(.primary.opacity(0.7)).font(.subheadline.weight(.medium))
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .focused(typing)
@@ -368,9 +385,9 @@ struct Snippet: View {
         match.backgroundColor = Color.yellow.opacity(0.35)
         match.foregroundColor = .primary
         var before = AttributedString(hit.before)
-        before.foregroundColor = .secondary
+        before.foregroundColor = .primary.opacity(0.7)
         var after = AttributedString(hit.after)
-        after.foregroundColor = .secondary
+        after.foregroundColor = .primary.opacity(0.7)
         return Text(before + match + after)
             .font(.system(.callout, design: .serif))
             .lineLimit(3)
@@ -464,7 +481,7 @@ struct AppearancePanel: View {
             HStack {
                 Text("Typeface").foregroundStyle(.primary)
                 Spacer(minLength: 12)
-                Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(.secondary)
+                Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(.primary.opacity(0.7))
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .frame(minHeight: Design.row)
@@ -543,7 +560,7 @@ struct AppearancePanel: View {
                             }
                         Text(paper.name)
                             .font(.caption2.weight(chosen ? .semibold : .regular))
-                            .foregroundStyle(chosen ? .primary : .secondary)
+                            .foregroundStyle(chosen ? Color.primary : Color.primary.opacity(0.7))
                     }
                 }
                 .buttonStyle(PressStyle())
@@ -595,7 +612,7 @@ struct AppearancePanel: View {
                         VStack(spacing: 2) {
                             Text("Aa").font(face.font(size: 22)).frame(height: 30)
                             Text(face.name).font(.caption2).lineLimit(1).minimumScaleFactor(0.8).frame(height: 14)
-                                .foregroundStyle(chosen ? .primary : .secondary)
+                                .foregroundStyle(chosen ? Color.primary : Color.primary.opacity(0.7))
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 62)

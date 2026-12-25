@@ -1,54 +1,33 @@
+import AzaStore
+import AzaSync
 import Foundation
 import Observation
 import PDFKit
+import ReadCore
+import ReadLibrary
 
-/// Where the library is kept on this device: a record per book, and every file (books and covers) under its SHA-256.
+/// Where the library is kept on this device.
 nonisolated struct Storage: Sendable {
-    let root: URL
-
-    var records: URL { root.appending(path: "records") }
-    var files: URL { root.appending(path: "files") }
-    var shelves: URL { root.appending(path: "shelves.json") }
-    var sync: URL { root.appending(path: "sync.json") }
-    var index: URL { caches.appending(path: "search.sqlite") }
+    /// What the app before this one kept: `records`, `files` and `shelves.json`, read once.
+    let old: URL
     let caches: URL
+    /// The store, and every book and cover by its hash.
+    var library: URL { old.appending(path: "library") }
 
     /// `READ_LIBRARY` names another folder, for tests and screenshots.
     static let standard: Storage = {
         let environment = LaunchSettings.environment
-        if let path = environment["READ_LIBRARY"] {
-            let root = URL(fileURLWithPath: path)
-            return Storage(root: root, caches: root.appending(path: "caches"))
-        }
+        if let path = environment["READ_LIBRARY"] { return Storage(root: URL(filePath: path)) }
         // Under test with no folder named: one that's thrown away, never the real library.
-        if environment["READ_TESTING"] == "1" {
-            let root = URL.temporaryDirectory.appending(path: "read-testing-\(ProcessInfo.processInfo.processIdentifier)")
-            return Storage(root: root, caches: root.appending(path: "caches"))
-        }
-        return Storage(root: URL.applicationSupportDirectory.appending(path: "network.aza.read"),
-                       caches: URL.cachesDirectory.appending(path: "network.aza.read"))
+        if environment["READ_TESTING"] == "1" { return Storage(root: .temporaryDirectory.appending(path: "read-testing-\(ProcessInfo.processInfo.processIdentifier)")) }
+        return Storage(old: .applicationSupportDirectory.appending(path: "network.aza.read"), caches: .cachesDirectory.appending(path: "network.aza.read"))
     }()
 
-    init(root: URL, caches: URL) {
-        self.root = root
-        self.caches = caches
-        for folder in [root.appending(path: "records"), root.appending(path: "files"), caches] {
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
-    }
+    init(root: URL) { self.init(old: root, caches: root.appending(path: "caches")) }
+    init(old: URL, caches: URL) { (self.old, self.caches) = (old, caches) }
 
-    func file(_ hash: String) -> URL { files.appending(path: hash) }
+    func file(_ hash: String) -> URL { library.appending(path: "files").appending(path: hash) }
     func has(_ hash: String) -> Bool { FileManager.default.fileExists(atPath: file(hash).path) }
-    func record(_ id: String) -> URL { records.appending(path: id + ".json") }
-
-    /// Every file here, by hash.
-    var held: Set<String> {
-        Set((try? FileManager.default.contentsOfDirectory(atPath: files.path))?.filter { $0.count == 64 } ?? [])
-    }
-
-    func write(_ data: Data, to url: URL) {
-        try? data.write(to: url, options: .atomic)
-    }
 }
 
 /// A book open for reading, which goes where another device read to.
@@ -57,8 +36,8 @@ protocol PlaceFollower: AnyObject {
     func follow(_ place: Place)
 }
 
-/// The books on this device and everything said about them. Views read it; changes are saved as they're made and
-/// handed to sync.
+/// The books on this device and everything said about them. Views read it; a change shows at once, is written to the
+/// store behind it, and what other devices change comes in from there.
 @Observable
 final class Library {
     static let shared = Library(storage: .standard)
@@ -69,144 +48,266 @@ final class Library {
     private(set) var arrivals = 0
     /// Books whose words aren't in the search index yet.
     private(set) var indexing = 0
+    /// Books whose device hasn't sent them yet.
+    private(set) var waiting = 0
+    /// What the app before this one kept is still being read in.
+    private(set) var importing = false
+    /// The library couldn't be opened, or a change couldn't be kept.
+    private(set) var problem: String?
 
     @ObservationIgnored let storage: Storage
+    @ObservationIgnored let sync: AzaSync
     @ObservationIgnored let index: SearchIndex
-    /// Called after every change made here (not one taken from sync), to send it.
-    @ObservationIgnored var changed: () -> Void = {}
-    /// Called after the place in a book moves, to send it before long.
-    @ObservationIgnored var read: () -> Void = {}
+    @ObservationIgnored private let data: ReadData
+    @ObservationIgnored private(set) var device = ""
     /// The book open in the reader: it goes to a place another device read to.
     @ObservationIgnored weak var reader: PlaceFollower?
+    /// Fetches a file the account doesn't have yet from the node Read had before; goes when every device has moved.
+    @ObservationIgnored var elsewhere: ((String) async throws -> URL?)?
+
+    @ObservationIgnored private var tables = Records.Tables()
+    @ObservationIgnored private var following: Task<Void, Never>?
+    /// Changes on their way to the store, one after another, and how many each book has.
+    @ObservationIgnored private var writing: Task<Void, Never>?
+    @ObservationIgnored private var pending: [String: Int] = [:]
 
     init(storage: Storage) {
-        #if DEBUG || BENCH
-        Bench.mark("library start")
-        #endif
         self.storage = storage
-        index = SearchIndex(url: storage.index)
-        #if DEBUG || BENCH
-        Bench.mark("index opened")
-        #endif
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: storage.records.path)) ?? []
-        for name in names where name.hasSuffix(".json") {
-            if let data = try? Data(contentsOf: storage.records.appending(path: name)), let book = Records.decode(Book.self, from: data) {
-                records[book.id] = book
+        index = SearchIndex(url: storage.caches.appending(path: "words.sqlite"))
+        do { data = try ReadData(folder: storage.library.path) } catch {
+            // No room, say: it opens in memory, and says so.
+            data = try! ReadData(folder: nil)
+            problem = "Your library can't be opened: \(error.localizedDescription)"
+        }
+        sync = AzaSync(core: data.sync())
+        // The first look is waited for: the app opens on the library, or on the page it was left at, and never on nothing.
+        let (data, store) = (self.data, sync.store), first = Handed<(String, Records.Tables, Live?)>()
+        Task.detached {
+            var tables = Records.Tables()
+            let device = (try? await data.device()) ?? ""
+            var live = try? Records.watch(store, tables)
+            while let now = live {
+                var updates = now.makeAsyncIterator()
+                guard let update = try? await updates.next(), Records.take(update, into: &tables).outgrown else { break }
+                live = try? Records.watch(store, tables)
+            }
+            first.give((device, tables, live))
+        }
+        let (device, tables, live) = first.wait() ?? ("", Records.Tables(), nil)
+        (self.device, self.tables) = (device, tables)
+        records = Records.books(tables)
+        shelves = Self.sorted(tables.shelves)
+        if let live { follow(live) }
+        let old = storage.old
+        importing = records.isEmpty && FileManager.default.fileExists(atPath: old.appending(path: "records").path)
+    }
+
+    /// Takes in what the app before this one kept. Before the account is connected; again and again until all of it is over.
+    func bringOver() async {
+        defer { importing = false }
+        do {
+            _ = try await data.importOld(folder: storage.old.path)
+            if try await data.bringFiles(folder: storage.old.path) > 0 { arrivals += 1 }
+        } catch { Log.note("import: \(error.localizedDescription)") }
+    }
+
+    private static func sorted(_ shelves: [Shelf]) -> [Shelf] { shelves.sorted { ($0.made, $0.id) < ($1.made, $1.id) } }
+
+    // MARK: Following the store
+
+    private func follow(_ live: Live) {
+        following?.cancel()
+        following = Task { [weak self] in
+            var updates = live.makeAsyncIterator()
+            while !Task.isCancelled {
+                guard let update = try? await updates.next(), let self else { return }
+                let (books, outgrown) = Records.take(update, into: &self.tables)
+                if outgrown {
+                    if let wider = try? Records.watch(self.sync.store, self.tables) { self.follow(wider) }
+                    return
+                }
+                self.take(books)
             }
         }
-        shelves = (try? Data(contentsOf: storage.shelves)).flatMap { Records.decode([Shelf].self, from: $0) } ?? []
-        #if DEBUG || BENCH
-        Bench.mark("library read")
-        #endif
+    }
+
+    private func take(_ ids: Set<String>) {
+        let shelves = Self.sorted(tables.shelves)
+        if shelves != self.shelves { self.shelves = shelves }
+        // A book with a change still on its way is right as it is; it's looked at again once that has landed.
+        let settled = ids.filter { pending[$0] == nil }
+        let found = Records.books(tables, only: settled)
+        var wanting = false
+        for id in settled {
+            let before = records[id]
+            guard found[id] != before else { continue }
+            records[id] = found[id]
+            if before == nil || before?.cover != found[id]?.cover { wanting = true }
+            if let reader, reader.id == id, let place = found[id]?.place, place != before?.place,
+               Records.shown(tables.places.filter { $0.book == id })?.device != device { reader.follow(place) }
+            if found[id] == nil { discard(before!) }
+        }
+        if wanting { fetchFiles() }
     }
 
     // MARK: Reading
 
-    /// The library as shown: every book not taken out.
-    var books: [Book] { records.values.filter { !$0.removed.value } }
-    var liveShelves: [Shelf] { shelves.filter { !$0.removed.value } }
-
+    var books: [Book] { Array(records.values) }
     func book(_ id: String) -> Book? { records[id] }
 
     static let perBook = 12
 
-    /// What a search field shows for its words, in one book or all of them. A search the next letter overtakes
-    /// stops where it is, and gives nil. One book is searched as each letter is typed: it takes a few
-    /// milliseconds. Every book takes tens, so that waits for the typing to pause a moment (a tenth of a second),
-    /// rather than spend them on words about to change.
+    /// What a search field shows for its words, in one book or all of them. A search the next letter overtakes stops where it
+    /// is, and gives nil. Every book waits for the typing to pause a moment, rather than work on words about to change.
     func find(_ text: String, in book: String? = nil) async -> [SearchHit]? {
         if book == nil {
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: .milliseconds(64))
             if Task.isCancelled { return nil }
         }
-        // Across the library, the first few from each book; the rest are in that book's own search.
-        let found = if let book { await index.search(text, book: book) } else { await index.search(text, limit: 600, perBook: Self.perBook) }
+        let found = await index.search(text, book: book, perBook: book == nil ? Self.perBook : 512)
         return Task.isCancelled ? nil : found
     }
 
     /// The book's file, once it's on this device.
     func file(_ book: Book) -> URL? { storage.has(book.id) ? storage.file(book.id) : nil }
-
-    func cover(_ book: Book) -> URL? {
-        guard let hash = book.cover.value, storage.has(hash) else { return nil }
-        return storage.file(hash)
-    }
-
+    func cover(_ book: Book) -> URL? { book.cover.flatMap { storage.has($0) ? storage.file($0) : nil } }
     func books(on shelf: Shelf) -> [Book] { books.filter { $0.on(shelf: shelf.id) } }
 
     // MARK: Changing
 
-    /// Changes one book and saves it.
+    /// Changes one book: here at once, then in the store and on the other devices.
     func update(_ id: String, _ change: (inout Book) -> Void) {
-        update(id, reading: false, change)
-    }
-
-    /// The reader's place, which moves with every page: sent with the next sync rather than a sync of its own.
-    func keepPlace(_ id: String, _ change: (inout Book) -> Void) {
-        update(id, reading: true, change)
-    }
-
-    private func update(_ id: String, reading: Bool, _ change: (inout Book) -> Void) {
-        guard var book = records[id] else { return }
+        guard let before = records[id] else { return }
+        var book = before
         change(&book)
-        guard book != records[id] else { return }
+        guard book != before else { return }
         records[id] = book
-        save(book)
-        if reading { read() } else { changed() }
+        write(Records.writes(from: before, to: book), about: id)
     }
 
-    /// Adds a file to the library. The same file again is the same book, put back if it was taken out.
+    /// The reader's place, which moves with every page: it's sent with the next change, or when Read is left.
+    func keepPlace(_ id: String, _ place: Place, finished: Bool) {
+        guard var book = records[id] else { return }
+        // Still at the same words (opened there, laid out again, followed from another device): the place stands as it was
+        // set, so it never replaces one another device moved on to since.
+        let moved = book.place?.anchor != place.anchor || place.anchor.isEmpty
+        if moved {
+            let known = tables.places.filter { $0.book == id }
+            let json = placeNext(anchor: place.anchor, progress: place.progress, chapter: place.chapter, now: Records.ms(.now), all: known.map { PlaceRecord(json: $0.json) })
+            (book.place, book.read) = (place, .now)
+            records[id] = book
+            if let k = tables.places.firstIndex(where: { $0.book == id && $0.device == device }) { tables.places[k].json = json }
+            write([.insert(collection: "places", id: "\(id)/\(device)", fields: [Field(name: "place", value: .text(value: json))])], about: id, quietly: true)
+        }
+        // Reaching the last page finishes a book. Going back doesn't unfinish it.
+        if finished, !book.finished { update(id) { $0.finished = true } }
+    }
+
+    private func write(_ changes: [Records.Write], about id: String? = nil, quietly: Bool = false) {
+        guard !changes.isEmpty else { return }
+        if let id { pending[id, default: 0] += 1 }
+        let (core, before) = (sync.core, writing)
+        writing = Task {
+            await before?.value
+            do {
+                _ = try await core.write(changes: changes, quietly: quietly)
+                if problem != nil { problem = nil }
+            } catch {
+                problem = "A change couldn't be saved: \(error.localizedDescription)"
+                Log.note("library: a write failed")
+            }
+            guard let id else { return }
+            pending[id] = pending[id].flatMap { $0 > 1 ? $0 - 1 : nil }
+            // What else changed it meanwhile.
+            if pending[id] == nil, records[id] != nil { retake(id) }
+        }
+    }
+
+    /// Looks at a book again once the store has caught up with what was written here.
+    private func retake(_ id: String) {
+        Task {
+            try? await Task.sleep(for: .milliseconds(256))
+            if pending[id] == nil { take([id]) }
+        }
+    }
+
+    /// Waits until everything changed here is in the store, and sends it.
+    func flush() async {
+        await writing?.value
+        try? await sync.flush()
+    }
+
+    /// Adds a file to the library. The same file again is the same book, put back with its marks if it was taken out.
     @discardableResult
     func add(_ url: URL) async throws -> Book {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let read = try await Importer.read(url)
-        if !storage.has(read.id) { try FileManager.default.copyItem(at: url, to: storage.file(read.id)) }
+        guard try await sync.add(url) == read.id else { throw Importer.Failure.changed }
         var cover: String?
-        if let image = read.cover {
-            let hash = Importer.sha256(image)
-            if !storage.has(hash) { storage.write(image, to: storage.file(hash)) }
-            cover = hash
-        }
-        if var book = records[read.id] {
-            book.removed.set(false)
-            if book.cover.value == nil, let cover { book.cover.set(cover) }
-            records[read.id] = book
-            save(book)
-        } else {
-            let book = Book(id: read.id, format: read.format, size: read.size, title: read.title, author: read.author,
-                            cover: cover, language: read.language)
-            records[book.id] = book
-            save(book)
+        if let image = read.cover { cover = try await sync.add(image) }
+        if records[read.id] == nil {
+            if try await sync.core.write(changes: [.restore(collection: "books", id: read.id)], quietly: false) == [true] {
+                // The last look at the store is before it: it's read on its own.
+                for _ in 0..<64 where records[read.id] == nil { try await Task.sleep(for: .milliseconds(16)) }
+                if let cover { update(read.id) { if $0.cover == nil { $0.cover = cover } } }
+            }
+            if records[read.id] == nil {
+                let book = Book(id: read.id, format: read.format, size: read.size, title: read.title, author: read.author, cover: cover, language: read.language)
+                records[read.id] = book
+                write([.insert(collection: "books", id: book.id, fields: Records.fields(book))], about: book.id)
+                await writing?.value
+            }
         }
         arrivals += 1
-        changed()
         Task { await reindex() }
         return records[read.id]!
     }
 
-    /// Takes a book out of the library, here and (once synced) everywhere. Its file goes with it.
-    func remove(_ id: String) {
-        update(id) { $0.removed.set(true) }
-        discard(id)
-    }
-
-    private func discard(_ id: String) {
-        guard let book = records[id] else { return }
-        try? FileManager.default.removeItem(at: storage.file(id))
-        // A cover two books share stays for the other.
-        if let cover = book.cover.value, !books.contains(where: { $0.cover.value == cover }) {
-            try? FileManager.default.removeItem(at: storage.file(cover))
+    /// A book from another reader's library, with its place and marks. One that's here already gets only the marks it lacks.
+    func bring(_ book: Book, file: URL, cover: Data?) async throws {
+        var book = book
+        guard try await sync.add(file) == book.id else { throw Importer.Failure.changed }
+        if let cover { book.cover = try await sync.add(cover) }
+        guard records[book.id] == nil else {
+            return update(book.id) { have in
+                have.highlights += book.highlights.filter { h in !have.highlights.contains { $0.id == h.id } }
+                have.bookmarks += book.bookmarks.filter { m in !have.bookmarks.contains { $0.id == m.id } }
+            }
         }
-        Task { await index.remove(book: id) }
+        var bare = book
+        (bare.highlights, bare.bookmarks, bare.place) = ([], [], nil)
+        records[book.id] = bare
+        write([.insert(collection: "books", id: book.id, fields: Records.fields(book))], about: book.id)
+        update(book.id) { ($0.highlights, $0.bookmarks) = (book.highlights, book.bookmarks) }
+        if let place = book.place { keepPlace(book.id, place, finished: false) }
     }
 
-    /// A new cover for a book, from any image.
+    /// Takes a book out of the library, here and on every device. Its file goes with it.
+    func remove(_ id: String) {
+        guard let book = records.removeValue(forKey: id) else { return }
+        write([.delete(collection: "books", id: id)], about: id)
+        discard(book)
+    }
+
+    private func discard(_ book: Book) {
+        // A cover two books share stays for the other.
+        let gone = [book.id] + (book.cover.map { cover in records.values.contains { $0.cover == cover } ? [] : [cover] } ?? [])
+        Task {
+            await writing?.value
+            _ = try? await sync.unload(gone)
+            await index.remove(book.id)
+        }
+    }
+
+    /// A new cover for a book, from any picture.
     func setCover(_ id: String, image: Data) {
         guard let jpeg = Importer.jpeg(image) else { return }
-        let hash = Importer.sha256(jpeg)
-        if !storage.has(hash) { storage.write(jpeg, to: storage.file(hash)) }
-        update(id) { $0.cover.set(hash) }
+        Task {
+            guard let hash = try? await sync.add(jpeg) else { return }
+            update(id) { $0.cover = hash }
+            arrivals += 1
+        }
     }
 
     // MARK: Shelves
@@ -215,158 +316,100 @@ final class Library {
     func addShelf(_ name: String) -> Shelf {
         let shelf = Shelf(name: name)
         shelves.append(shelf)
-        saveShelves()
-        changed()
+        write([.insert(collection: "shelves", id: shelf.id, fields: [Field(name: "name", value: .text(value: name)), Field(name: "made", value: .int(value: Records.ms(shelf.made)))])])
         return shelf
     }
 
     func rename(shelf id: String, to name: String) {
         guard let i = shelves.firstIndex(where: { $0.id == id }) else { return }
-        shelves[i].name.set(name)
-        saveShelves()
-        changed()
+        shelves[i].name = name
+        write([.set(collection: "shelves", id: id, field: "name", value: .text(value: name))])
     }
 
     func remove(shelf id: String) {
-        guard let i = shelves.firstIndex(where: { $0.id == id }) else { return }
-        shelves[i].removed.set(true)
-        saveShelves()
-        changed()
+        shelves.removeAll { $0.id == id }
+        write([.delete(collection: "shelves", id: id), .clearUnder(collection: "shelved", parent: id)])
+        for book in books where book.on(shelf: id) { records[book.id]!.shelves.remove(id) }
     }
 
-    func put(_ book: String, on shelf: String, _ on: Bool) {
-        update(book) { record in
-            if var stamp = record.shelves[shelf] {
-                stamp.set(on)
-                record.shelves[shelf] = stamp
-            } else if on {
-                record.shelves[shelf] = Stamped(true)
+    func put(_ book: String, on shelf: String, _ on: Bool) { update(book) { if on { $0.shelves.insert(shelf) } else { $0.shelves.remove(shelf) } } }
+
+    // MARK: Files
+
+    @ObservationIgnored private var fetching: Task<Void, Never>?
+    @ObservationIgnored private var fetchAgain = false
+
+    /// Fetches every book that isn't here, the one read last first. Covers come by themselves.
+    func fetchFiles() {
+        fetchAgain = true
+        guard fetching == nil else { return }
+        fetching = Task {
+            while fetchAgain {
+                fetchAgain = false
+                var missing = 0
+                for book in books.sorted(by: { $0.lastRead > $1.lastRead }) {
+                    for hash in [book.cover, book.id].compactMap({ $0 }) where !storage.has(hash) {
+                        if (try? await sync.fetch(hash)) != nil { arrivals += 1; continue }
+                        // On the node Read had before, until a device that has it gives it to the account.
+                        if let url = try? await elsewhere?(hash), (try? await sync.add(url)) == hash {
+                            try? FileManager.default.removeItem(at: url)
+                            arrivals += 1
+                        } else if hash == book.id { missing += 1 }
+                    }
+                }
+                if waiting != missing { waiting = missing }
             }
+            fetching = nil
+            await reindex()
         }
-    }
-
-    // MARK: Sync
-
-    /// Another device's copy of a book: merged with this one's. True if anything here changed.
-    @discardableResult
-    func take(_ remote: Book) -> Bool {
-        let merged = records[remote.id].map { $0.merged(remote) } ?? remote
-        guard merged != records[remote.id] else { return false }
-        let wasShown = records[remote.id].map { !$0.removed.value } ?? false
-        let movedFrom = records[remote.id]?.place.value
-        records[remote.id] = merged
-        save(merged)
-        if let reader, reader.id == remote.id, let place = merged.place.value, place != movedFrom { reader.follow(place) }
-        if wasShown, merged.removed.value { discard(remote.id) }
-        return true
-    }
-
-    @discardableResult
-    func take(shelves remote: [Shelf]) -> Bool {
-        let merged = Shelf.merged(shelves, remote)
-        guard merged != shelves else { return false }
-        shelves = merged
-        saveShelves()
-        return true
-    }
-
-    /// A file sync downloaded is in place.
-    func arrived() {
-        arrivals += 1
-        Task { await reindex() }
-    }
-
-    // MARK: Saving
-
-    /// Books changed in memory and not yet written. Reading changes a book's place every page, so writes wait a
-    /// moment and go together: a page turned every second writes once a second, not once a page.
-    @ObservationIgnored private var unsaved: Set<String> = []
-    @ObservationIgnored private var writing: Task<Void, Never>?
-
-    private func save(_ book: Book) {
-        unsaved.insert(book.id)
-        guard writing == nil else { return }
-        writing = Task {
-            try? await Task.sleep(for: .seconds(1))
-            flush()
-        }
-    }
-
-    /// Writes every changed book now: before the app goes to the background or quits.
-    func flush() {
-        writing?.cancel()
-        writing = nil
-        for id in unsaved {
-            if let book = records[id] { storage.write(Records.encode(book), to: storage.record(id)) }
-        }
-        unsaved.removeAll()
-    }
-
-    private func saveShelves() {
-        storage.write(Records.encode(shelves), to: storage.shelves)
     }
 
     // MARK: Search
 
-    @ObservationIgnored private var reindexTask: Task<Void, Never>?
+    @ObservationIgnored private var reindexing: Task<Void, Never>?
     @ObservationIgnored private var reindexAgain = false
 
-    /// Reads every book that's here but not in the search index into it, one at a time. Returns once the index
-    /// has caught up, whoever started the work.
+    /// Reads every book that's here but not in the search index into it. Returns once the index has caught up.
     func reindex() async {
         reindexAgain = true
-        if let running = reindexTask {
-            await running.value
-            return
-        }
+        if let reindexing { return await reindexing.value }
         let task = Task {
             while reindexAgain {
                 reindexAgain = false
-                await reindexOnce()
+                let done = await index.books, todo = books.filter { !done.contains($0.id) && storage.has($0.id) }
+                indexing = todo.count
+                for book in todo {
+                    await index.add(book.id, Self.words(of: storage.file(book.id), book.format))
+                    indexing -= 1
+                }
+                for gone in done where records[gone] == nil { await index.remove(gone) }
             }
-            indexing = 0
-            reindexTask = nil
+            if indexing != 0 { indexing = 0 }
+            reindexing = nil
         }
-        reindexTask = task
+        reindexing = task
         await task.value
-    }
-
-    private func reindexOnce() async {
-        let done = await index.books
-        let waiting = books.filter { !done.contains($0.id) && storage.has($0.id) }
-        indexing = waiting.count
-        // A few books read at once, each on a core of its own, while the index takes in the last: the same work,
-        // done sooner, so the processor is back at rest sooner.
-        let width = min(3, max(1, ProcessInfo.processInfo.activeProcessorCount - 1))
-        await withTaskGroup(of: (Book, [(part: Int, text: String)]).self) { group in
-            var queue = waiting.makeIterator()
-            func start() {
-                guard let book = queue.next() else { return }
-                let file = storage.file(book.id)
-                group.addTask { (book, await Self.words(of: file, format: book.format)) }
-            }
-            for _ in 0..<width { start() }
-            for await (book, parts) in group {
-                start()
-                await index.add(book: book.id, parts: parts)
-                indexing -= 1
-            }
-        }
-        for gone in done where records[gone]?.removed.value != false { await index.remove(book: gone) }
     }
 
     /// A book as text, by chapter or by PDF page.
     @concurrent
-    nonisolated static func words(of file: URL, format: Book.Format) async -> [(part: Int, text: String)] {
+    private nonisolated static func words(of file: URL, _ format: Book.Format) async -> [String] {
         switch format {
         case .epub:
             guard let epub = try? EPUB(url: file) else { return [] }
-            return epub.publication.chapters.indices.map { ($0, epub.text(chapter: $0)) }
+            let source = Source(epub, id: "")
+            return epub.publication.chapters.indices.map { k in autoreleasepool { source.words(k) } }
         case .pdf:
             guard let pdf = PDFDocument(url: file) else { return [] }
-            return (0..<pdf.pageCount).map { page in
-                (page, (pdf.page(at: page)?.string ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " "))
-            }
+            return (0..<pdf.pageCount).map { page in autoreleasepool { (pdf.page(at: page)?.string ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ") } }
         }
     }
+}
+
+/// A value one thread waits for and another gives, for two seconds at most.
+private nonisolated final class Handed<Value>: @unchecked Sendable {
+    private let given = DispatchSemaphore(value: 0)
+    private var value: Value?
+    func give(_ v: Value) { value = v; given.signal() }
+    func wait() -> Value? { given.wait(timeout: .now() + 2) == .success ? value : nil }
 }
