@@ -10,3 +10,8 @@ node/target/
 tests/fixtures/
 kindle/helper/target/
 kindle/plugin/azaread.koplugin/readsync
+.build/
+.before/
+/Libraries/target/
+/Libraries/.deps/
+/Libraries/Apple/

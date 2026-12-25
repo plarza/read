@@ -1,0 +1,20 @@
+[package]
+name = "read-library"
+description = "The one Rust library Read's apps link: their data, aza-sync, aza-store and AzaKit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+read-data = { path = "../data" }
+# The store and aza are the copies aza-sync builds against: two copies would be two SQLites.
+aza-store-swift = { path = "../.deps/sync/.deps/store/crates/swift" }
+aza-swift = { path = "../.deps/sync/.deps/protocol/crates/aza-swift" }
+aza-sync = { path = "../.deps/sync/crates/sync" }
+aza-sync-swift = { path = "../.deps/sync/crates/swift", default-features = false }
+thiserror = "2"
+uniffi = { version = "0.33", features = ["tokio"] }
