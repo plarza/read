@@ -70,7 +70,10 @@ struct LibraryView: View {
 
     var body: some View {
         let all = model.library.books
-        let shown = sort.sorted(all.filter(filter.includes))
+        // The book to go on with stands above, so the list by last read starts with the one after it. By title or author every
+        // book is where its name is looked for.
+        let current = filter == .all ? continuing : nil
+        let own = all.filter(filter.includes), shown = sort.sorted(own).filter { sort != .recent || $0.id != current?.id }
         Group {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 LibrarySearch(query: query)
@@ -93,18 +96,19 @@ struct LibraryView: View {
                                 .padding(.horizontal, Self.gutter)
                                 .accessibilityIdentifier("library.full")
                         }
-                        if filter == .all, let current = continuing {
+                        if let current {
                             ContinueCard(book: current) { model.open(current, from: "continue " + current.id) }
+                                .contextMenu { menu(current) }
                                 .frame(maxWidth: 520, alignment: .leading)
                                 .padding(.horizontal, Self.gutter)
                         }
-                        if shown.isEmpty {
+                        if own.isEmpty {
                             Nothing("books.vertical", emptyTitle)
                                 .padding(.top, 60)
-                        } else {
+                        } else if !shown.isEmpty {
                             VStack(alignment: .leading, spacing: 14) {
                                 SectionTitle(title: heading) {
-                                    Text(shown.count == 1 ? "1 book" : "\(shown.count) books")
+                                    Text(own.count == 1 ? "1 book" : "\(own.count) books")
                                 }
                                 // One glass pass for every badge, not one each.
                                 GlassEffectContainer {
@@ -183,22 +187,26 @@ struct LibraryView: View {
         Button { model.open(book, from: "grid " + book.id) } label: { BookCell(book: book) }
             .buttonStyle(Readies { Desk.shared.prepare(book, model.library) })
             .accessibilityIdentifier("book.\(book.title)")
-            .contextMenu {
-                Button("Details", systemImage: "info.circle") { details = book.id }
-                Button(book.finished ? "Mark as unfinished" : "Mark as finished", systemImage: book.finished ? "circle" : "checkmark.circle") {
-                    model.library.update(book.id) { $0.finished = !book.finished }
-                }
-                Menu("Shelves", systemImage: "books.vertical") {
-                    ForEach(model.library.shelves) { shelf in
-                        Toggle(shelf.name, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(book.id, on: shelf.id, $0) }))
-                    }
-                    Button("New shelf…", systemImage: "plus") { naming = ShelfName(book: book.id) }
-                }
-                Divider()
-                Button("Remove from library", systemImage: "trash", role: .destructive) { removing = book }
-            } preview: {
+            .contextMenu { menu(book) } preview: {
                 CoverView(book: book).frame(width: 220).padding(1).environment(model)
             }
+    }
+
+    /// What can be done with a book, from its cover or from the card above.
+    @ViewBuilder
+    private func menu(_ book: Book) -> some View {
+        Button("Details", systemImage: "info.circle") { details = book.id }
+        Button(book.finished ? "Mark as unfinished" : "Mark as finished", systemImage: book.finished ? "circle" : "checkmark.circle") {
+            model.library.update(book.id) { $0.finished = !book.finished }
+        }
+        Menu("Shelves", systemImage: "books.vertical") {
+            ForEach(model.library.shelves) { shelf in
+                Toggle(shelf.name, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(book.id, on: shelf.id, $0) }))
+            }
+            Button("New shelf…", systemImage: "plus") { naming = ShelfName(book: book.id) }
+        }
+        Divider()
+        Button("Remove from library", systemImage: "trash", role: .destructive) { removing = book }
     }
 
     /// The sort menu and the add button, for whichever toolbar the platform has.

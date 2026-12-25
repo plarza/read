@@ -310,3 +310,65 @@ final class Update: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
     }
 }
+
+/// One scene to a test, for `films/read.sh`: each starts where the one before it ended.
+final class Scenes: XCTestCase {
+    private let app = XCUIApplication()
+
+    override func setUpWithError() throws {
+        guard ProcessInfo.processInfo.environment["READ_SCENES"] == "1" else { throw XCTSkip("only for a film") }
+        continueAfterFailure = false
+    }
+    private func at(_ x: Double, _ y: Double) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
+    private func rest(_ s: Double) { Thread.sleep(forTimeInterval: s) }
+    private func see(_ id: String, _ seconds: Double = 30) -> XCUIElement {
+        let e = app.descendants(matching: .any).matching(identifier: id).firstMatch
+        XCTAssertTrue(e.waitForExistence(timeout: seconds), id)
+        return e
+    }
+    private func drag(_ from: Double, _ to: Double, _ speed: Double, hold: Double = 0) {
+        at(from, 0.6).press(forDuration: 0.02, thenDragTo: at(to, 0.6), withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: hold)
+    }
+
+    /// Before the films: the library is taken in, and no book is open.
+    func test0Ready() {
+        app.launchPastSignIn()
+        if app.staticTexts["reader.remaining"].waitForExistence(timeout: 3) { at(0.5, 0.45).tap(); see("reader.close").tap() }
+        _ = see("library.continue", 60)
+        rest(3)
+    }
+
+    func test1Opening() {
+        app.launchPastSignIn()
+        let card = see("library.continue")
+        rest(2)
+        card.tap()
+        rest(2)
+    }
+
+    func test2Turning() {
+        app.launchPastSignIn()
+        _ = see("reader.remaining")
+        rest(1.5)
+        for _ in 0..<2 { drag(0.85, 0.3, 700); rest(0.8) }
+        for _ in 0..<6 { drag(0.85, 0.25, 3000) }
+        rest(0.8)
+        drag(0.85, 0.5, 300, hold: 0.5)
+        rest(0.8)
+        drag(0.6, 0.42, 200, hold: 0.5)
+        rest(0.8)
+        for _ in 0..<4 { at(0.95, 0.5).tap() }
+        rest(1)
+    }
+
+    func test3Closing() {
+        app.launchPastSignIn()
+        _ = see("reader.remaining")
+        rest(1.5)
+        at(0.5, 0.45).tap()
+        let close = see("reader.close")
+        rest(0.8)
+        close.tap()
+        rest(2)
+    }
+}

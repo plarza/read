@@ -25,7 +25,11 @@ final class Pictures: XCTestCase {
         XCTAssertTrue(e.waitForExistence(timeout: seconds), id)
         return e
     }
-    private func book(_ title: String) -> XCUIElement { see("book.\(title)", 40) }
+    private func book(_ title: String) -> XCUIElement {
+        let e = app.buttons.matching(NSPredicate(format: "identifier == %@ OR (identifier == 'library.continue' AND label CONTAINS %@)", "book.\(title)", title)).firstMatch
+        XCTAssertTrue(e.waitForExistence(timeout: 40), title)
+        return e
+    }
 
     /// Nothing yet, a file that isn't a book, and the largest text a person is likely to use.
     func testEmptyBrokenAndLarge() throws {

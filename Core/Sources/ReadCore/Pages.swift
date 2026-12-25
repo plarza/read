@@ -215,10 +215,15 @@ public final class Line: @unchecked Sendable {
             // Once the spaces are a quarter wider than they'd be, letters take a share, up to a hundredth of their width.
             let ease = CGFloat(gaps.count) * p.size * 0.0625
             if slack > ease { stretch = 1 + min(0.01, (slack - ease) / 2 / natural) }
-            let kern = (room + hang) / stretch - natural
-            for k in gaps { CFAttributedStringSetAttribute(text, CFRange(location: k - range.lowerBound, length: 1), kCTKernAttributeName, (kern / CGFloat(gaps.count)) as CFNumber) }
+            func kern() -> CGFloat { ((room + hang) / stretch - natural) / CGFloat(gaps.count) }
+            // Where no better break was to be had, letters give up to three hundredths before the spaces are twice as wide; and
+            // when that isn't enough the line ends short, as the last line does: a short line is quieter than one full of holes.
+            if kern() > p.size * Self.wide { stretch = min(1 + 1.0 / 32, (room + hang) / (natural + p.size * Self.wide * CGFloat(gaps.count))) }
+            let each = min(kern(), p.size * Self.widest)
+            for k in gaps { CFAttributedStringSetAttribute(text, CFRange(location: k - range.lowerBound, length: 1), kCTKernAttributeName, each as CFNumber) }
             glyphs = CTLineCreateWithAttributedString(text)
-            width = room + hang
+            width = (natural + each * CGFloat(gaps.count)) * stretch
+            if p.rtl { x += room + hang - width }
             if p.rtl { x -= hang }
         } else {
             switch p.align {
@@ -239,6 +244,9 @@ public final class Line: @unchecked Sendable {
         }
         self.styles = styles
     }
+
+    /// What a space may be given beyond its own width, in the type's size: before letters help, and at most.
+    private static let wide: CGFloat = 0.25, widest: CGFloat = 0.4375
 
     /// How wide the character at `k` is.
     private static func last(_ line: CTLine, _ k: Int) -> CGFloat { abs(CTLineGetOffsetForStringIndex(line, k + 1, nil) - CTLineGetOffsetForStringIndex(line, k, nil)) }

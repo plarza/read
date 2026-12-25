@@ -504,7 +504,7 @@ final class Hyphens: @unchecked Sendable {
             let first = k
             while k < n, Self.letter(units[k]) { k += 1 }
             // One with soft hyphens says for itself.
-            guard k - first >= 6, k >= n || units[k] != 0xAD, first == 0 || units[first - 1] != 0xAD else { continue }
+            guard k - first >= 5, k >= n || units[k] != 0xAD, first == 0 || units[first - 1] != 0xAD else { continue }
             var before = k - 1
             while before > first + 2 {
                 let h = CFStringGetHyphenationLocationBeforeIndex(text, before, CFRange(location: first, length: k - first), 0, locale, nil)
@@ -589,7 +589,7 @@ struct Breaker {
     }
 
     /// The places inside a word, into `inside`: after its dashes, and where it can be hyphenated.
-    private mutating func look(inside k: Int, x: Float, gaps: Int32, hyphens asked: Bool, last: Bool) {
+    private mutating func look(inside k: Int, x: Float, gaps: Int32, hyphens asked: Bool, last: Bool, shortest: Int32 = 6) {
         inside.removeAll(keepingCapacity: true)
         let piece = pieces[k], word = words[Int(piece.word)], font = metrics[Int(piece.font)]
         func point(_ at: Int, _ penalty: Float, hyphen: Bool) -> Point {
@@ -606,7 +606,7 @@ struct Breaker {
                 if asked, u == 0xAD, i + 1 < units.count { inside.append(point(i + 1, 50, hyphen: true)) }
             }
         }
-        guard asked, let hyphens, piece.length >= 6 else { return }
+        guard asked, let hyphens, piece.length >= shortest else { return }
         for at in hyphens.places(units, key: word.text) {
             // Two letters carried over read badly, but better than a line full of holes.
             let left = units[(units.startIndex + Int(at))...].prefix { $0 >= 0x41 && $0 != 0x2019 }.count
@@ -627,13 +627,15 @@ struct Breaker {
         active.removeAll(keepingCapacity: true)
         nodes.append(Node(point: Point(end: 0, next: 0, x: 0, nextX: 0, gaps: 0, nextGaps: 0, hang: 0, penalty: 0, hyphen: false, piece: 0), cost: 0, from: -1, ease: 0))
         active.append(0)
+        // The last try, which has to take what comes, may break words of five letters too.
+        let shortest: Int32 = loosest.isFinite ? 6 : 5
         var x: Float = 0, gaps: Int32 = 0
         for k in span {
             let piece = pieces[k], word = words[Int(piece.word)], last = k == span.upperBound - 1
             // Only a word that runs past the end of some line is worth hyphenating.
-            let crosses = hyphens && piece.length >= 6 && active.contains { let n = nodes[Int($0)]; let room = $0 == 0 ? first : rest; return x - n.point.nextX < room && x + word.width - n.point.nextX > room }
+            let crosses = hyphens && piece.length >= shortest && active.contains { let n = nodes[Int($0)]; let room = $0 == 0 ? first : rest; return x - n.point.nextX < room && x + word.width - n.point.nextX > room }
             if word.breaks || crosses {
-                look(inside: k, x: x, gaps: gaps, hyphens: crosses, last: last)
+                look(inside: k, x: x, gaps: gaps, hyphens: crosses, last: last, shortest: shortest)
                 for point in inside { weigh(point, first, rest, space, loosest, last: false) }
             }
             if piece.spaces > 0 || last {

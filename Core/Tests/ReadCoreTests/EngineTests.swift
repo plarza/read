@@ -90,6 +90,23 @@ import Testing
         }
     }
 
+    /// Words that can't be broken, in a column too narrow for them: no space is ever wider than its limit, and a line that would
+    /// need it ends short of the edge instead.
+    @Test func aLineThatCantBeFilledEndsShortRatherThanFullOfHoles() throws {
+        let words = "keeper mirror 1234567890123 orchard ledger 98765432109876 lantern amber 55555555555 signal".split(separator: " ").map(String.init)
+        let text = (0..<160).map { words[($0 * 7 + $0 / 3) % words.count] }.joined(separator: " ")
+        let source = try open(book(["<p>\(text)</p>"])), narrow = Geometry(size: CGSize(width: 240, height: 740), margin: 26, textSize: 18)
+        let set = source.layout(try #require(source.chapter(0, look())), narrow, look())
+        var short = 0
+        for p in set.pages.indices.flatMap({ set.lines(page: $0, column: 0) }).dropLast() {
+            let gaps = p.line.range.filter { set.chapter.units[$0] == 0x20 }.map { p.line.offset($0 + 1) - p.line.offset($0) }
+            #expect((gaps.max() ?? 0) < 18 * 0.75, "\(set.chapter.text(p.line.range))")
+            #expect(p.line.offset(p.line.range.upperBound) <= narrow.column + 5)
+            if p.line.offset(p.line.range.upperBound) < narrow.column - 8 { short += 1 }
+        }
+        #expect(short > 0, "nothing tried the limit")
+    }
+
     @Test func aLastLineNeverRunsPastTheMargin() throws {
         // Every length, so some last line has to be drawn a little tighter than it is.
         let words = prose.split(separator: " ")

@@ -24,7 +24,7 @@ final class MovingTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["READ_LIBRARY": root.path]
         app.launchPastSignIn()
-        let cover = app.buttons["book.The Lantern Road"]
+        let cover = app.buttons.matching(NSPredicate(format: "identifier == %@ OR (identifier == 'library.continue' AND label CONTAINS %@)", "book.The Lantern Road", "The Lantern Road")).firstMatch
         XCTAssertTrue(cover.waitForExistence(timeout: 30))
         app.terminate()
         app.launch()

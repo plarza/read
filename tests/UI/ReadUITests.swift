@@ -420,7 +420,8 @@ final class ReadUITests: XCTestCase {
     /// Lets an animation finish before a tap that depends on where something is.
     private func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.8)) }
 
-    private func book(_ title: String) -> XCUIElement { app.buttons["book.\(title)"] }
+    /// By its cover, or by the card at the top when it's the one being read.
+    private func book(_ title: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == %@ OR (identifier == 'library.continue' AND label CONTAINS %@)", "book.\(title)", title)).firstMatch }
 
     /// Opens a book, at the start of a chapter when one is named: the tests share a library, so a book opens
     /// wherever the last test left it.
