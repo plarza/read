@@ -9,7 +9,6 @@ struct ReaderScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @AppStorage(Typography.key) private var typography = Typography()
-    @AppStorage(Accent.key) private var accent = AppModel.accent
     @State private var open: OpenBook?
     @State private var failure: String?
     @State private var controls = false
@@ -41,7 +40,7 @@ struct ReaderScreen: View {
             #endif
             if let open {
                 VStack(spacing: 0) {
-                    ReaderHeader(open: open, title: book?.title ?? "", colors: colors, accent: accent, controls: controls, height: top)
+                    ReaderHeader(open: open, title: book?.title ?? "", colors: colors, controls: controls, height: top)
                     page(open)
                     ReaderFooter(open: open, colors: colors, controls: controls, height: bottom, margin: isPDF ? 24 : typography.margin)
                 }
@@ -273,7 +272,7 @@ struct ReaderScreen: View {
             tool(open.bookmarked ? "bookmark.fill" : "bookmark", open.bookmarked ? "Remove Bookmark" : "Bookmark This Page", "reader.bookmark") {
                 open.toggleBookmark()
             }
-            .foregroundStyle(open.bookmarked ? AnyShapeStyle(Color(hex: accent)) : AnyShapeStyle(.primary))
+            .foregroundStyle(open.bookmarked ? AnyShapeStyle(Appearance.shared.tint) : AnyShapeStyle(.primary))
             .accessibilityValue(open.bookmarked ? "on" : "off")
             .sensoryFeedback(.selection, trigger: open.bookmarked)
         }
@@ -463,7 +462,9 @@ private struct StepsBack: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         content
-            .background { if on { RoundedRectangle(cornerRadius: 28).fill(colors.pageColor).stroke(colors.inkColor.opacity(0.1)).shadow(color: .black.opacity(0.14), radius: 24, y: 8).ignoresSafeArea().transition(.opacity) } }
+            .background { if on { RoundedRectangle(cornerRadius: 28).fill(colors.pageColor).shadow(color: .black.opacity(0.14), radius: 24, y: 8).ignoresSafeArea().transition(.opacity) } }
+            // Its edge lies over the page, whose picture reaches it.
+            .overlay { if on { RoundedRectangle(cornerRadius: 28).stroke(colors.inkColor.opacity(0.1)).ignoresSafeArea().allowsHitTesting(false).transition(.opacity) } }
             .scaleEffect(on ? 0.796875 : 1, anchor: UnitPoint(x: 0.5, y: 0.375))
             // As much air above it as below.
             .offset(y: on ? -4 : 0)
@@ -557,7 +558,6 @@ private struct ReaderHeader: View {
     let open: OpenBook
     let title: String
     let colors: PaperColors
-    let accent: String
     let controls: Bool
     let height: CGFloat
 
@@ -577,7 +577,7 @@ private struct ReaderHeader: View {
                     Image(systemName: "bookmark.fill")
                         .font(.system(size: 15, weight: .semibold))
                         // In the page's own ink, unless a colour was chosen.
-                        .foregroundStyle(accent == Accent.standard ? colors.inkColor : Color(hex: accent))
+                        .foregroundStyle(Appearance.shared.accent == Appearance.standard ? colors.inkColor : Appearance.shared.tint)
                         .padding(.trailing, 24)
                         #if os(macOS)
                         .padding(.top, 14)

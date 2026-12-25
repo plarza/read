@@ -92,6 +92,15 @@ struct LibraryView: View {
                         #if os(iOS)
                         FilterBar(filter: $filter, naming: $naming)
                         #endif
+                        if AccountSync.shared.full {
+                            Label("Your aza account is full. New books stay on this device until there's room.", systemImage: "exclamationmark.icloud")
+                                .font(.footnote.weight(.medium))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(.fill.tertiary, in: .rect(cornerRadius: Design.panel))
+                                .padding(.horizontal, Self.gutter)
+                                .accessibilityIdentifier("library.full")
+                        }
                         if filter == .all, let current = continuing {
                             ContinueCard(book: current) { model.open(current) }
                                 .frame(maxWidth: 520, alignment: .leading)

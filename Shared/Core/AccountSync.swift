@@ -15,13 +15,15 @@ final class AccountSync {
     var problem: String? {
         if let problem = library.problem { return problem }
         if case .revoked = Account.shared.state { return "This device was signed out in the aza app. Sign in again to keep syncing." }
+        if full { return "Your account is full. Everything stays on this device, and what doesn't fit isn't on your others." }
         switch library.sync.status.state {
-        case .full: return "Your account has no room left"
         case .needsUpdate: return "Another device has a newer Read. Update this one."
         case .offline: return library.sync.status.problem ?? "No connection"
         default: return library.sync.status.problem
         }
     }
+    /// The account has no room left. aza-sync says so of records; of a book that doesn't fit, only in the node's words.
+    var full: Bool { library.sync.status.state == .full || library.sync.status.problem?.contains("storage limit reached") == true }
     var running: Bool { library.sync.status.state == .syncing }
     var lastSynced: Date? { library.sync.status.last.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     /// Files this device is still sending.

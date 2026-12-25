@@ -52,7 +52,7 @@ impl Device {
     }
 
     async fn sync(&self) {
-        self.sync.sync(&self.log).await.unwrap();
+        self.sync.once("ab", self.log.clone()).await.unwrap(); // records, then files
     }
 
     async fn see(&self, sql: &'static str) -> Vec<String> {

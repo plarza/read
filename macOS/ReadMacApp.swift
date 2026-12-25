@@ -104,6 +104,7 @@ struct MacRootView: View {
     private var syncLine: String {
         let sync = AccountSync.shared
         if account.profile == nil { return sync.problem == nil ? "Keep your books everywhere" : "Signed out: sign in again" }
+        if sync.full { return "Your account is full" }
         if sync.problem != nil { return "Not syncing: see Settings" }
         if sync.running { return "Syncing…" }
         guard let last = sync.lastSynced else { return "Not synced yet" }

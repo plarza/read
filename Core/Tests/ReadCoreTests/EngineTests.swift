@@ -90,6 +90,16 @@ import Testing
         }
     }
 
+    @Test func aLastLineNeverRunsPastTheMargin() throws {
+        // Every length, so some last line has to be drawn a little tighter than it is.
+        let words = prose.split(separator: " ")
+        let source = try open(book([(12..<140).map { "<p>\(words[$0 % 7..<$0].joined(separator: " "))</p>" }.joined()]))
+        let set = source.layout(try #require(source.chapter(0, look())), phone, look())
+        for page in set.pages.indices {
+            for p in set.lines(page: page, column: 0) { #expect(p.line.offset(p.line.range.upperBound) <= phone.column + 5, "\(set.chapter.text(p.line.range))") }
+        }
+    }
+
     @Test func rightToLeftBooksRunFromTheRight() throws {
         let words = Array(repeating: "في البحر سفينة كبيرة والفانوس على الطريق القديم", count: 30).joined(separator: " ")
         let source = try open(book(["<p>\(words)</p>"], language: "ar", spine: " page-progression-direction=\"rtl\""))

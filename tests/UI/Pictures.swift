@@ -48,10 +48,10 @@ final class Pictures: XCTestCase {
         from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)), withVelocity: .fast, thenHoldForDuration: 0)
         shot("swiped")
         // Words in the middle, at the head and at the foot of the page.
-        for (name, y) in [("word", 0.5), ("word-first", 0.135), ("word-last", 0.862)] {
+        for (name, y) in [("word", 0.5), ("word-first", 0.143), ("word-last", 0.87)] {
             hold(0.4, y)
             shot(name)
-            if name == "word" { see("tint.pink").tap(); shot("highlighted"); tap(0.4, y); shot("highlight-tapped"); tap(0.5, 0.97) } else { tap(0.9, 0.3); Thread.sleep(forTimeInterval: 0.5) }
+            if name == "word" { see("tint.pink").tap(); shot("highlighted"); tap(0.46, y + 0.01); shot("highlight-tapped"); tap(0.9, 0.3) } else { tap(0.9, 0.3); Thread.sleep(forTimeInterval: 0.5) }
         }
         tap(0.5, 0.45)
         see("reader.bookmark").tap()

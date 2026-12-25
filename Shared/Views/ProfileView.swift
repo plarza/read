@@ -55,6 +55,7 @@ struct ProfileView: View {
     private var status: String? {
         if account.profile == nil { return sync.problem }
         if account.profile?.isSample == true { return "The sample account doesn't sync" }
+        if sync.full { return sync.problem }
         if let problem = sync.problem { return "Not syncing: \(problem)" }
         if model.library.importing { return "Bringing your library over…" }
         if sync.running { return "Syncing…" }

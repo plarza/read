@@ -1,4 +1,5 @@
 import AzaUI
+import ReadCore
 import SwiftUI
 
 /// The book's contents, and what the reader marked in it: highlights and bookmarks.
@@ -7,7 +8,6 @@ struct ContentsPanel: View {
     let id: Book.ID
     let done: () -> Void
     @Environment(AppModel.self) private var model
-    @AppStorage(Accent.key) private var accent = AppModel.accent
     @State private var tab = Tab.contents
 
     /// Clear of the sheet's grab handle on a phone.
@@ -86,7 +86,7 @@ struct ContentsPanel: View {
                 // What you've read has a tick, the chapter you're in a mark: the list says how the book is going.
                 ZStack {
                     Color.clear.frame(height: 1)
-                    if current { Circle().fill(Color(hex: accent)).frame(width: 8, height: 8) }
+                    if current { Circle().fill(Appearance.shared.tint).frame(width: 8, height: 8) }
                     else if read { Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.primary.opacity(0.4)).accessibilityLabel("Read") }
                 }
                 .frame(width: 14)
@@ -204,7 +204,7 @@ struct ContentsPanel: View {
             done()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Color(hex: accent))
+                Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Appearance.shared.tint)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(mark.text.isEmpty ? "Bookmark" : mark.text)
                         .font(.system(.callout, design: .serif))

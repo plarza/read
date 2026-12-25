@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
-use aza_sync::{FileState, Log, Sync, Value as Cell};
+use aza_sync::log::Log;
+use aza_sync::{FileState, Sync, Value as Cell};
 use read_data::{Fetch, Place, import, place};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -151,12 +152,16 @@ pub async fn with(state_dir: &Path, books_dir: &Path, identity: &str, log: impl 
     let mut state: State = read(&state_dir.join("state.json")).unwrap_or_default();
 
     take_outbox(&sync, state_dir, books_dir, &mut state).await?;
-    let done = sync.once(identity, log).await;
-    // Without a network, the plugin still gets what's known here.
+    // Connected for as long as the records and then the books take.
     let mut outcome = Outcome::default();
-    if done.is_ok() {
-        files(&sync, state_dir, books_dir, &mut state, &mut outcome).await?;
-    }
+    let done: Result<()> = tokio::select! {
+        ended = sync.run(identity, log) => Err(ended.into()),
+        done = async {
+            sync.flush().await?;
+            files(&sync, state_dir, books_dir, &mut state, &mut outcome).await
+        } => done,
+    };
+    // Without a network, the plugin still gets what's known here.
     export(&sync, state_dir, books_dir, &mut state).await?;
     save(state_dir, &state)?;
     let closed = sync.store().clone();
@@ -601,7 +606,7 @@ mod tests {
             tx.insert("places", &format!("{id}/{device}"), [("place", first.json().into())])?;
             tx.insert("marks", "m1", [("book", id.as_str().into()), ("kind", "highlight".into()), ("anchor", "epubcfi(/6/4!/4/4/1,:4,:12)".into()), ("tint", "pink".into()), ("text", "crossing".into())])
         }}).await.unwrap();
-        phone.sync(&log).await.unwrap();
+        phone.once(WHO, log.clone()).await.unwrap();
 
         // The Kindle gets the book, opens where the phone left it, with the highlight in KOReader's red.
         let (state, books) = (root.join("state"), root.join("books"));
@@ -626,7 +631,7 @@ mod tests {
         assert!(!state.join("outbox.json").exists() && !state.join("outbox.taking.json").exists());
         kindle.fault(Fault::None);
         with(&state, &books, WHO, kindle.clone()).await.unwrap();
-        phone.sync(&log).await.unwrap();
+        phone.once(WHO, log.clone()).await.unwrap();
         let see = |sql: &'static str| phone.store().read(move |db| db.query(sql, (), |r| r.get::<_, String>(0)));
         assert_eq!(see("SELECT id || ' ' || anchor || ' ' || tint FROM marks").await.unwrap(), ["k1 epubcfi(/6/4!/4/6/1,:12,:19) blue"]);
         assert_eq!(see("SELECT name FROM shelves JOIN shelved ON shelves.id = shelf").await.unwrap(), ["By the sea"]);
@@ -640,12 +645,12 @@ mod tests {
 
         // The phone takes the Kindle's highlight off and the book out of the library.
         phone.write(|tx| tx.delete("marks", "k1")).await.unwrap();
-        phone.sync(&log).await.unwrap();
+        phone.once(WHO, log.clone()).await.unwrap();
         with(&state, &books, WHO, kindle.clone()).await.unwrap();
         let gone = library(&state)["books"][&id]["highlights"].as_array().unwrap().iter().find(|h| h["id"] == "k1").cloned().unwrap();
         assert!(gone["removed"] == true && gone["changed"].as_i64().unwrap() > 6);
         phone.write({ let id = id.clone(); move |tx| tx.delete("books", &id) }).await.unwrap();
-        phone.sync(&log).await.unwrap();
+        phone.once(WHO, log.clone()).await.unwrap();
         assert_eq!(with(&state, &books, WHO, kindle).await.unwrap().removed, 1);
         assert_eq!(std::fs::read_dir(&books).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(root);

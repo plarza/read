@@ -202,16 +202,16 @@ public final class Line: @unchecked Sendable {
         let left = max(0, p.left + (p.rtl ? 0 : into)), right = max(0, p.right + (p.rtl ? into : 0))
         let room = max(20, column - left - right)
         var stretch: CGFloat = 1, width = natural, x = left
-        let filled = p.align == .justified && !box.last && !box.hard
         let units = c.units[range]
         // Spaces between words, after a bullet's tab.
         let from = first && p.marker ? units.firstIndex(of: 0x09) ?? units.startIndex : units.startIndex
         let gaps = units[from...].indices.filter { units[$0] == 0x20 && $0 + 1 < units.endIndex }
-        if filled, !gaps.isEmpty {
-            // Light marks hang a little past the edge, so it looks even.
-            let mark = box.hyphen ? 0x2010 : units.last!
-            let hang = CGFloat(Setter.hang(mark)) * (box.hyphen || units.count > 1 ? Self.last(glyphs, box.hyphen ? range.count : range.count - 1) : 0)
-            let slack = room + hang - natural
+        // Light marks hang a little past the edge, so it looks even.
+        let mark: UInt16 = box.hyphen ? 0x2010 : units.last ?? 0
+        let hang = CGFloat(Setter.hang(mark)) * (box.hyphen || units.count > 1 ? Self.last(glyphs, box.hyphen ? range.count : range.count - 1) : 0)
+        let slack = room + hang - natural
+        // A last line keeps its own width, unless it was broken to fit a little tighter.
+        if p.align == .justified, !box.hard, !box.last || slack < 0, !gaps.isEmpty {
             // Once the spaces are a quarter wider than they'd be, letters take a share, up to a hundredth of their width.
             let ease = CGFloat(gaps.count) * p.size * 0.0625
             if slack > ease { stretch = 1 + min(0.01, (slack - ease) / 2 / natural) }
