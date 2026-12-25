@@ -249,8 +249,10 @@ struct ReaderScreen: View {
                 }
             }
             .presentation(panel)
+            // Solid: a list is read on it, and the page under it is words too.
+            .background(colors.scheme == .dark ? Color(white: 0.13) : .white)
             .clipShape(.rect(cornerRadius: 22))
-            .glassEffect(.regular, in: .rect(cornerRadius: 22))
+            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(colors.inkColor.opacity(0.1)) }
             .shadow(color: .black.opacity(0.14), radius: 24, y: 8)
             .padding(.top, top + 2)
             .padding(.trailing, 14)

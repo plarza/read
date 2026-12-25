@@ -15,6 +15,7 @@ final class AccountSync {
     var problem: String? {
         if let problem = library.problem { return problem }
         if case .revoked = Account.shared.state { return "This device was signed out in the aza app. Sign in again to keep syncing." }
+        guard Account.shared.client != nil else { return nil }
         if full { return "Your account is full. Everything stays on this device, and what doesn't fit isn't on your others." }
         switch library.sync.status.state {
         case .needsUpdate: return "Another device has a newer Read. Update this one."
