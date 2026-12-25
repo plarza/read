@@ -159,22 +159,14 @@ struct MacRootView: View {
         .quietTint()
         .modifier(Prepares())
         .shelfNaming($naming)
-        .confirmationDialog("Delete “\(removing?.name ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
-            Button("Delete shelf", role: .destructive) {
-                if model.filter == .shelf(shelf.id) { model.filter = .all }
-                model.library.remove(shelf: shelf.id)
-            }
-        } message: { _ in
-            Text("The books stay in your library.")
+        .asks($removing) { Setting.Question("Delete “\($0.name)”?", "The books stay in your library.", yes: "Delete") } yes: { shelf in
+            if model.filter == .shelf(shelf.id) { model.filter = .all }
+            model.library.remove(shelf: shelf.id)
         }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.add(urls) }
         }
-        .alert(model.problem?.title ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
-            Button("OK") { model.problem = nil }
-        } message: {
-            Text(model.problem?.message ?? "")
-        }
+        .tells($model.problem) { ($0.title, $0.message) }
     }
 }
 

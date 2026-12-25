@@ -220,7 +220,7 @@ final class Tablet: XCTestCase {
         turn(.landscapeLeft)
         library()
         let before = app.windows.firstMatch.frame.width
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.997)).press(forDuration: 0.3, thenDragTo: at(0.42, 0.95), withVelocity: 600, thenHoldForDuration: 0.3)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.997, dy: 0.997)).press(forDuration: 0.3, thenDragTo: at(0.42, 0.95), withVelocity: 600, thenHoldForDuration: 0.3)
         shot("narrow-library", after: 1.5)
         XCTAssertLessThan(app.windows.firstMatch.frame.width, before - 100, "the window didn't get narrower: split view wasn't seen")
         see("library.continue").tap(); see("reader.remaining"); shot("narrow-page")
@@ -287,5 +287,26 @@ final class Update: XCTestCase {
         see("reader.remaining")
         shot("dark-page")
         XCUIDevice.shared.appearance = .light
+    }
+
+    /// For the film: a book opens out of its cover, pages turn by finger and by tap, one is taken back, and the book goes home.
+    func testABookOpensAndItsPagesTurn() {
+        app.launchPastSignIn()
+        if app.staticTexts["reader.remaining"].waitForExistence(timeout: 3) { middle(); see("reader.close").tap() }
+        let card = see("library.continue")
+        Thread.sleep(forTimeInterval: 1.5)
+        func drag(_ from: Double, _ to: Double, _ speed: Double, hold: Double = 0) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.6)).press(forDuration: 0.02, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.6)), withVelocity: XCUIGestureVelocity(speed), thenHoldForDuration: hold)
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        card.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        drag(0.85, 0.3, 700)
+        drag(0.85, 0.25, 3000)
+        drag(0.8, 0.45, 300, hold: 0.4)
+        for _ in 0..<2 { app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap(); Thread.sleep(forTimeInterval: 0.6) }
+        middle()
+        see("reader.close").tap()
+        Thread.sleep(forTimeInterval: 1.5)
     }
 }

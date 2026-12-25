@@ -131,7 +131,7 @@ func page(_ file: URL, _ chapter: Int, _ number: Int, _ out: URL) throws {
 func same(_ file: URL) throws {
     let t = try Today(file), r = try Rebuilt(file)
     var places = 0, moved = 0, renamed = 0, texts = 0, shown = 0
-    guard t.epub.publication.chapters == t.epub.publication.chapters.enumerated().map({ k, _ in let c = r.source.publication.chapters[k]; return .init(path: c.path, type: c.type, linear: c.linear, size: c.size) })
+    guard t.epub.publication.chapters == t.epub.publication.chapters.enumerated().map({ k, _ in let c = r.source.publication.chapters[k]; return .init(path: c.path, type: c.type, linear: c.linear, size: c.size) }) // aza: a field of the package file, in a tool that ships with nothing
     else { return print("\(file.lastPathComponent)\tother chapters") }
     for k in t.epub.publication.chapters.indices {
         guard let a = t.chapter(k), let b = r.source.chapter(k, r.look()) else { print("chapter \(k): \(t.chapter(k) == nil ? "today" : "new") can't read it"); continue }

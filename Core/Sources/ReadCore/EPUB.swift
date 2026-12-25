@@ -259,7 +259,8 @@ public final class EPUB: Sendable {
     private static func isImage(_ path: String) -> Bool { ["jpg", "jpeg", "png", "gif", "webp", "avif"].contains((path as NSString).pathExtension.lowercased()) }
 
     private static func firstImage(in page: String, _ zip: Zip) -> String? {
-        guard let data = try? zip.read(page), let m = Markup.description(data, names: Names()), let n = [m.first("img"), m.first("image")].compactMap({ $0 }).min(),
+        // A cover page is short, and the picture is at its top: a whole book in one file isn't read through for it.
+        guard let data = try? zip.read(page, most: 1 << 16), let m = Markup.description(data, names: Names()), let n = [m.first("img"), m.first("image")].compactMap({ $0 }).min(),
               let source = m.attribute(n, "src") ?? m.attribute(n, "href") else { return nil }
         let path = resolve(source, in: folder(of: page)).path
         return zip.has(path) && isImage(path) ? path : nil

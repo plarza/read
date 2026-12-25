@@ -43,39 +43,55 @@ struct Scrubber: View {
         let parts = open.parts(limit: max(1, Int(width / 5)), title: title)
         let part = Self.part(at, in: parts)
         let page = open.page(at: held)
-        VStack(spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
-                Text((held == nil ? open.heading : open.contents.last { $0.progress <= at + 0.0001 }?.title) ?? title)
-                    .type(.label)
-                    .lineLimit(1)
-                Spacer(minLength: 12)
-                Text(page.map { "p \($0.page + 1) of \($0.of) · \(at.percent)" } ?? at.percent)
-                    .type(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.quiet)
-                    .lineLimit(1)
+        Group {
+            #if os(macOS)
+            // In the footer's own line, so no line of the page is under it.
+            HStack(spacing: Space.x16) {
+                Text(drag?.moved == true ? drag!.speed.name : heading(at)).type(.note).lineLimit(1).frame(width: 160, alignment: .leading)
+                bar(at: at, parts: parts, current: part)
+                Text(page.map { "p \($0.page + 1) of \($0.of) · \(at.percent)" } ?? at.percent).type(.note).monospacedDigit().foregroundStyle(Color.quiet).lineLimit(1).frame(width: 128, alignment: .trailing)
             }
-            .accessibilityHidden(true)
-            Text(drag?.moved == true ? drag?.speed.name ?? "" : "")
-                .type(.note)
-                .foregroundStyle(.tint)
-                .frame(maxWidth: .infinity, minHeight: 14, alignment: .leading)
+            .padding(.horizontal, Space.x16).frame(height: 32)
+            .background(Color.card, in: .capsule)
+            .frame(maxWidth: 880).padding(.horizontal, Space.x16).padding(.bottom, Space.x4)
+            #else
+            VStack(spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(heading(at))
+                        .type(.label)
+                        .lineLimit(1)
+                    Spacer(minLength: 12)
+                    Text(page.map { "p \($0.page + 1) of \($0.of) · \(at.percent)" } ?? at.percent)
+                        .type(.note)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.quiet)
+                        .lineLimit(1)
+                }
                 .accessibilityHidden(true)
-            bar(at: at, parts: parts, current: part)
+                Text(drag?.moved == true ? drag?.speed.name ?? "" : "")
+                    .type(.note)
+                    .foregroundStyle(.tint)
+                    .frame(maxWidth: .infinity, minHeight: 14, alignment: .leading)
+                    .accessibilityHidden(true)
+                bar(at: at, parts: parts, current: part)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .padding(.horizontal, 20)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .glassEffect(.regular, in: .rect(cornerRadius: Measure.card))
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+            #endif
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: Measure.card))
-        .frame(maxWidth: 560)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 8)
         .onChange(of: Notch(part: part, page: drag?.speed == .pages ? page?.page : nil)) { old, new in
             guard drag?.moved == true else { return }
             if old.part != new.part { Haptic.grab.play() } else if old.page != new.page, new.page != nil { Haptic.tick.play() }
         }
     }
+
+    private func heading(_ at: Double) -> String { (held == nil ? open.heading : open.contents.last { $0.progress <= at + 0.0001 }?.title) ?? title }
 
     private struct Notch: Equatable {
         var part: Int

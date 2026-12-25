@@ -86,27 +86,6 @@ extension View {
     func quietTint() -> some View { tint(Color.ink) }
 }
 
-/// Nothing to show: a title, and at most a few words more. No pictures.
-struct Empty: View {
-    var title: String
-    var detail: String?
-
-    init(_ title: String, _ detail: String? = nil) {
-        self.title = title
-        self.detail = detail
-    }
-
-    var body: some View {
-        VStack(spacing: 6) {
-            Text(title).type(.strong).foregroundStyle(Color.quiet)
-            if let detail { Text(detail).type(.detail).foregroundStyle(Color.quiet) }
-        }
-        .multilineTextAlignment(.center)
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
 /// AzaUI's press, for a cover: as the finger goes down, what the tap will ask for is made ready.
 struct Readies: ButtonStyle {
     let down: () -> Void

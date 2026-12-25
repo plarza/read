@@ -19,6 +19,6 @@ struct ReadSettings: View {
             }
         }
         // The books stay on this device; what the account hasn't got yet is counted before he goes.
-        .signsOut(unsent: { AccountSync.shared.sending }) { await model.library.flush() }
+        .signsOut(unsent: { AccountSync.shared.sending }, send: { try await model.library.sync.flush() }) { await model.library.flush() }
     }
 }

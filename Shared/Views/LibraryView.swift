@@ -75,13 +75,8 @@ struct LibraryView: View {
             if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                 LibrarySearch(query: query)
             } else if all.isEmpty {
-                ContentUnavailableView {
-                    Text("No books")
-                } actions: {
-                    Button("Add books") { model.showImporter = true }
-                        .buttonStyle(.glassProminent)
-                        .quietTint()
-                        .accessibilityIdentifier("library.add.first")
+                Says("books.vertical", "No books", "EPUBs and PDFs, from Files or another app.") {
+                    Press("Add books") { model.showImporter = true }.accessibilityIdentifier("library.add.first")
                 }
             } else {
                 ScrollView {
@@ -104,7 +99,7 @@ struct LibraryView: View {
                                 .padding(.horizontal, Self.gutter)
                         }
                         if shown.isEmpty {
-                            Empty(emptyTitle)
+                            Nothing("books.vertical", emptyTitle)
                                 .padding(.top, 60)
                         } else {
                             VStack(alignment: .leading, spacing: 14) {
@@ -135,11 +130,7 @@ struct LibraryView: View {
             model.add(files)
             return !files.isEmpty
         }
-        .confirmationDialog("Remove “\(removing?.title ?? "")”?", item: $removing, titleVisibility: .visible) { book in
-            Button("Remove from library", role: .destructive) { model.library.remove(book.id) }
-        } message: { _ in
-            Text("It's removed from all your devices, with its highlights and bookmarks.")
-        }
+        .asks($removing) { Setting.Question("Remove “\($0.title)”?", "It’s removed from all your devices, with its highlights and bookmarks.", yes: "Remove") } yes: { model.library.remove($0.id) }
         .sheet(item: Binding(get: { details.flatMap { model.library.book($0) } }, set: { details = $0?.id })) { book in
             BookDetails(id: book.id).environment(model)
         }
@@ -245,25 +236,37 @@ private struct ShelfNaming: ViewModifier {
     @Binding var naming: ShelfName?
     @Environment(AppModel.self) private var model
 
-    func body(content: Content) -> some View {
-        content.alert(naming?.shelf == nil ? "New shelf" : "Rename shelf", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
-            TextField("Name", text: Binding(get: { naming?.text ?? "" }, set: { naming?.text = $0 })).accessibilityIdentifier("shelf.name")
-            Button("Cancel", role: .cancel) { naming = nil }
-            Button("Save") { save() }.accessibilityIdentifier("shelf.save")
+    func body(content: Content) -> some View { content.sheet(item: $naming) { ShelfSheet(naming: $0).environment(model) } }
+}
+
+private struct ShelfSheet: View {
+    @State var naming: ShelfName
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    private var name: String { naming.text.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        VStack(spacing: Measure.gap) {
+            Card { Field(naming.shelf == nil ? "New shelf" : "Rename shelf", text: $naming.text, prompt: "By the sea").onSubmit(save) }
+            Press("Save", action: save).disabled(name.isEmpty).accessibilityIdentifier("shelf.save")
         }
+        .padding(Measure.edge).padding(.top, Space.x16)
+        #if os(iOS)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.height(240)]).presentationDragIndicator(.visible).presentationBackground(Color.sheet).shaded()
+        #else
+        .frame(width: 360)
+        #endif
     }
 
     private func save() {
-        guard let naming else { return }
-        let name = naming.text.trimmingCharacters(in: .whitespaces)
-        self.naming = nil
         guard !name.isEmpty else { return }
-        if let shelf = naming.shelf {
-            model.library.rename(shelf: shelf, to: name)
-        } else {
+        if let shelf = naming.shelf { model.library.rename(shelf: shelf, to: name) } else {
             let shelf = model.library.addShelf(name)
             if let book = naming.book { model.library.put(book, on: shelf.id, true) }
         }
+        dismiss()
     }
 }
 
@@ -299,13 +302,9 @@ struct FilterBar: View {
                 .padding(.horizontal, LibraryView.gutter)
         }
         .scrollIndicators(.hidden)
-        .confirmationDialog("Delete “\(removing?.name ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
-            Button("Delete shelf", role: .destructive) {
-                if filter == .shelf(shelf.id) { filter = .all }
-                model.library.remove(shelf: shelf.id)
-            }
-        } message: { _ in
-            Text("The books stay in your library.")
+        .asks($removing) { Setting.Question("Delete “\($0.name)”?", "The books stay in your library.", yes: "Delete") } yes: { shelf in
+            if filter == .shelf(shelf.id) { filter = .all }
+            model.library.remove(shelf: shelf.id)
         }
     }
 
@@ -537,7 +536,7 @@ struct LibrarySearch: View {
             if books.isEmpty, groups.isEmpty, searched == needle {
                 // Books just come are read in behind this, and what's in them joins the list as they are.
                 let left = model.library.indexing
-                Empty("No results", left == 0 ? nil : left == 1 ? "in the books read so far; 1 is still to be read" : "in the books read so far; \(left) are still to be read").listRowSeparator(.hidden)
+                Nothing("magnifyingglass", "No results", left == 0 ? nil : left == 1 ? "in the books read so far; 1 is still to be read" : "in the books read so far; \(left) are still to be read").listRowSeparator(.hidden)
             }
         }
         .listStyle(.plain)

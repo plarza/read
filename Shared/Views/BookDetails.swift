@@ -47,13 +47,9 @@ struct BookDetails: View {
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     if let data = try? Data(contentsOf: url) { model.library.setCover(id, image: data) }
                 }
-                .confirmationDialog("Remove “\(book.title)”?", isPresented: $confirmRemove, titleVisibility: .visible) {
-                    Button("Remove from library", role: .destructive) {
-                        model.library.remove(id)
-                        dismiss()
-                    }
-                } message: {
-                    Text("It's removed from all your devices, with its highlights and bookmarks.")
+                .asks($confirmRemove, Setting.Question("Remove “\(book.title)”?", "It’s removed from all your devices, with its highlights and bookmarks.", yes: "Remove")) {
+                    model.library.remove(id)
+                    dismiss()
                 }
             }
         }

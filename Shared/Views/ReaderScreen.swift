@@ -209,7 +209,7 @@ struct ReaderScreen: View {
     private func bar(_ open: OpenBook) -> some View {
         GlassEffectContainer(spacing: 12) {
             HStack(spacing: 10) {
-                GlassCircle("chevron.left", "Library") { model.close() }
+                Round("chevron.left", "Library") { model.close() }
                     .accessibilityIdentifier("reader.close")
                 Spacer(minLength: 0)
                 tools(open)
@@ -291,9 +291,9 @@ struct ReaderScreen: View {
     private func tool(_ symbol: String, _ label: String, _ identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: GlassCircle.symbol, weight: .medium)) // aza: until AzaUI has buttons of glass
+                .type(.body)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: GlassCircle.size - 2, height: GlassCircle.size)
+                .frame(width: 44, height: 44)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -408,13 +408,7 @@ struct ReaderScreen: View {
     }
 
     private func unopened(_ title: String, _ symbol: String, _ message: String) -> some View {
-        ContentUnavailableView {
-            Text(title)
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Back to library") { model.close() }.buttonStyle(.glass).accessibilityIdentifier("reader.close")
-        }
+        Says(symbol, title, message) { Press("Back to library", .quiet) { model.close() }.accessibilityIdentifier("reader.close") }
     }
 
     // MARK: Opening
@@ -517,38 +511,6 @@ private struct KeepsPace: ViewModifier {
             .onChange(of: open?.page()?.page) { _, page in if let page, !controls { Pace.shared.turned(to: page) } }
             .onChange(of: controls) { Pace.shared.pause() }
             .onChange(of: typography) { Pace.shared.reset() }
-    }
-}
-
-/// A round glass button with one symbol.
-struct GlassCircle: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-
-    init(_ symbol: String, _ label: String, action: @escaping () -> Void) {
-        self.symbol = symbol
-        self.label = label
-        self.action = action
-    }
-
-    #if os(macOS)
-    static let size: CGFloat = 34
-    static let symbol: CGFloat = 14
-    #else
-    static let size: CGFloat = 44
-    static let symbol: CGFloat = 17
-    #endif
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: Self.symbol, weight: .semibold)) // aza: until AzaUI has buttons of glass
-                .frame(width: Self.size, height: Self.size).contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(label)
-        .help(label)
     }
 }
 

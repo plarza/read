@@ -48,9 +48,9 @@ final class ReadUITests: XCTestCase {
         wait(book("The Spare Room")).press(forDuration: 0.8)
         wait(app.buttons["Shelves"]).tap()
         wait(app.buttons["New shelf…"]).tap()
-        let name = wait(app.alerts.firstMatch).textFields.firstMatch
+        let name = wait(app.textFields["New shelf"])
         wait(name).typeText("Upstairs")
-        app.alerts.firstMatch.buttons["Save"].firstMatch.tap()
+        app.buttons["shelf.save"].tap()
         wait(app.buttons["filter.Upstairs"]).tap()
         wait(book("The Spare Room"))
         XCTAssertFalse(book("Harbour Notes").exists)
@@ -69,7 +69,7 @@ final class ReadUITests: XCTestCase {
         // Removed, it's gone.
         book("Attic").press(forDuration: 0.8)
         wait(app.buttons["Remove from library"]).tap()
-        wait(app.buttons["Remove from library"]).tap()
+        wait(app.buttons["Remove"]).tap()
         XCTAssertTrue(poll { !self.book("Attic").exists }, "the book is still in the library")
         wait(book("Harbour Notes"))
     }
@@ -275,9 +275,9 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { self.left > before }, "\(left) pages left, was \(before)")
         app.buttons["paper.black"].tap()
         // A scroll: the same chapter, measured in screens, and still the same book.
-        wait(app.buttons["appearance.mode.Scroll"]).tap()
+        wait(app.buttons["Scroll"]).tap()
         XCTAssertTrue(poll { self.app.staticTexts["reader.remaining"].exists }, "no reader")
-        app.buttons["appearance.mode.Pages"].tap()
+        app.buttons["Pages"].tap()
         let smaller = app.buttons["appearance.smaller"]
         for _ in 0..<6 { smaller.tap() }
         app.buttons["paper.auto"].tap()
@@ -313,10 +313,10 @@ final class ReadUITests: XCTestCase {
         controls()
         app.buttons["reader.appearance"].tap()
         // The narrowest margins, so the width is what narrows the text, not the margins.
-        wait(app.sliders["appearance.margin"]).adjust(toNormalizedSliderPosition: 0)
+        wait(app.sliders["Margins"]).adjust(toNormalizedSliderPosition: 0)
         settle()
         let full = left
-        let width = app.sliders["appearance.width"]
+        let width = app.sliders["Width"]
         width.adjust(toNormalizedSliderPosition: 0)
         XCTAssertTrue(poll { self.left > full }, "\(left) pages left at the narrowest width, \(full) at the margins")
         XCTAssertEqual(width.value as? String, "32")

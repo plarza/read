@@ -51,7 +51,7 @@ struct ContentsPanel: View {
         let current = open.currentLine
         return Group {
             if lines.isEmpty {
-                Empty("No contents")
+                Nothing("list.bullet", "No contents")
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -127,7 +127,7 @@ struct ContentsPanel: View {
     private func highlights(_ list: [Highlight]) -> some View {
         Group {
             if list.isEmpty {
-                Empty("No highlights")
+                Nothing("highlighter", "No highlights")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -171,6 +171,7 @@ struct ContentsPanel: View {
             .padding(.vertical, 10)
         }
         .buttonStyle(PressStyle(corner: Corner.medium))
+        .swipes(left: SwipeAction("Remove", "trash", red: true) { open.remove(highlight: highlight.id) })
         .contextMenu { Button("Remove highlight", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
         .accessibilityIdentifier("highlight.\(highlight.id)")
     }
@@ -178,7 +179,7 @@ struct ContentsPanel: View {
     private func bookmarks(_ list: [Bookmark]) -> some View {
         Group {
             if list.isEmpty {
-                Empty("No bookmarks")
+                Nothing("bookmark", "No bookmarks")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -221,6 +222,7 @@ struct ContentsPanel: View {
             .padding(.vertical, 10)
         }
         .buttonStyle(PressStyle(corner: Corner.medium))
+        .swipes(left: SwipeAction("Remove", "trash", red: true) { open.remove(bookmark: mark.id) })
         .contextMenu { Button("Remove bookmark", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
         .accessibilityIdentifier("bookmark.\(mark.id)")
     }
@@ -275,9 +277,9 @@ struct BookSearchPanel: View {
         if hits.isEmpty {
             Group {
                 if textless {
-                    Empty("No text to search")
+                    Nothing("magnifyingglass", "No text to search")
                 } else if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
-                    Empty("No results")
+                    Nothing("magnifyingglass", "No results")
                 } else {
                     Color.clear
                 }
@@ -435,70 +437,42 @@ struct AppearancePanel: View {
 
     private var settings: some View {
         VStack(alignment: .leading, spacing: Measure.gap) {
-            Tabs(options: [(Typography.Mode.pages, "Pages"), (.scroll, "Scroll")], selection: $typography.mode, identifier: "appearance.mode")
+            Card { SettingsPiece(.choice("Layout", $typography.mode, [.pages, .scroll], style: .inline) { $0 == .pages ? "Pages" : "Scroll" }) }
             if !pdf {
                 papers
-                typeface
-                size
-                stepped("Line spacing", Self.leadings, $typography.leading, "appearance.leading") { $0.formatted(.number.precision(.fractionLength(1...2))) }
-                stepped("Margins", Self.margins, $typography.margin, "appearance.margin") { "\(Int($0))" }
-                stepped("Width", Self.widths, $typography.width, "appearance.width") { $0.isFinite ? "\(Int($0 * 2))" : "Full" }
                 Card {
-                    if typography.mode == .pages, Self.spreads {
-                        switchRow("Two pages", $typography.spread, "appearance.spread")
-                    }
-                    switchRow("Justify text", $typography.justify, "appearance.justify")
-                    switchRow("Hyphenate", $typography.hyphens, "appearance.hyphens")
+                    typeface
+                    size
+                    SettingsPiece(stepped("Line spacing", Self.leadings, $typography.leading) { $0.formatted(.number.precision(.fractionLength(1...2))) })
+                    SettingsPiece(stepped("Margins", Self.margins, $typography.margin) { "\(Int($0))" })
+                    SettingsPiece(stepped("Width", Self.widths, $typography.width) { $0.isFinite ? "\(Int($0 * 2))" : "Full" })
+                }
+                Card {
+                    if typography.mode == .pages, Self.spreads { SettingsPiece(.toggle("Two pages", $typography.spread)) }
+                    SettingsPiece(.toggle("Justify text", $typography.justify))
+                    SettingsPiece(.toggle("Hyphenate", $typography.hyphens))
                 }
             }
-        }
-    }
-
-    private func switchRow(_ title: String, _ on: Binding<Bool>, _ identifier: String) -> some View {
-        Row(title) {
-            Toggle(title, isOn: on).labelsHidden().toggleStyle(.switch).accessibilityIdentifier(identifier)
-                #if os(macOS)
-                .controlSize(.small)
-                #endif
         }
     }
 
     private var typeface: some View {
         Button { show(faces: true) } label: {
-            Card {
-                Row("Typeface", wide: true) {
-                    HStack(spacing: Space.x8) {
-                        Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(Color.quiet)
-                        Image(systemName: "chevron.forward").type(.note).foregroundStyle(Color.faint)
-                    }
+            Row("Typeface", wide: true) {
+                HStack(spacing: Space.x8) {
+                    Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(Color.quiet)
+                    Onward()
                 }
             }
         }
-        .buttonStyle(PressStyle(corner: Measure.card))
+        .buttonStyle(PressStyle())
         .accessibilityIdentifier("appearance.typeface")
     }
 
-    // MARK: Stepped sliders
-
-    /// A slider that stops only at `values`, its name above and the value it's at across from it.
-    private func stepped(_ title: String, _ values: [Double], _ value: Binding<Double>, _ identifier: String,
-                         leading: some View = EmptyView(), trailing: some View = EmptyView(),
-                         shown: @escaping (Double) -> String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            SectionTitle(title, shown(values[Self.index(of: value.wrappedValue, in: values)]))
-            HStack(spacing: 10) {
-                leading
-                Slider(value: Binding(get: { Double(Self.index(of: value.wrappedValue, in: values)) },
-                                      set: { value.wrappedValue = values[min(max(Int($0.rounded()), 0), values.count - 1)] }),
-                       in: 0...Double(values.count - 1), step: 1) {
-                    Text(title)
-                } tick: { SliderTick($0) }
-                    .labelsHidden()
-                    .accessibilityValue(shown(values[Self.index(of: value.wrappedValue, in: values)]))
-                    .accessibilityIdentifier(identifier)
-                trailing
-            }
-        }
+    /// An amount that stops only at `values`: the slider moves over their numbers.
+    private func stepped(_ title: String, _ values: [Double], _ value: Binding<Double>, says: @escaping (Double) -> String) -> Setting {
+        .slider(title, Binding(get: { Double(Self.index(of: value.wrappedValue, in: values)) }, set: { value.wrappedValue = values[min(max(Int($0.rounded()), 0), values.count - 1)] }),
+                in: 0...Double(values.count - 1), step: 1) { says(values[min(max(Int($0.rounded()), 0), values.count - 1)]) }
     }
 
     /// The step nearest a stored value; full width is the last.
@@ -509,19 +483,19 @@ struct AppearancePanel: View {
 
     // MARK: Size
 
+    /// The slider, with a letter at either end that goes a point at a time.
     private var size: some View {
-        stepped("Size", Self.sizes, $typography.size, "appearance.size",
-                leading: step("Smaller text", "appearance.smaller", font: .system(size: 14, weight: .medium, design: .serif)) {
-                    typography.size = max(Typography.sizes.lowerBound, typography.size - 1)
-                },
-                trailing: step("Larger text", "appearance.larger", font: .system(size: 21, weight: .medium, design: .serif)) {
-                    typography.size = min(Typography.sizes.upperBound, typography.size + 1)
-                }) { "\(Int($0))" }
+        HStack(alignment: .bottom, spacing: 0) {
+            step("Smaller text", "appearance.smaller", font: .system(.subheadline, design: .serif)) { typography.size = max(Typography.sizes.lowerBound, typography.size - 1) }
+            SettingsPiece(stepped("Size", Self.sizes, $typography.size) { "\(Int($0))" })
+            step("Larger text", "appearance.larger", font: .system(.title2, design: .serif)) { typography.size = min(Typography.sizes.upperBound, typography.size + 1) }
+        }
+        .padding(.horizontal, Space.x4)
     }
 
     private func step(_ label: String, _ identifier: String, font: Font, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text("A").font(font).frame(width: 22, height: 28).contentShape(.rect)
+            Text("A").font(font).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect)
         }
         .buttonStyle(PressStyle(corner: Corner.small))
         .buttonRepeatBehavior(.enabled)

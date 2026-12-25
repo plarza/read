@@ -39,7 +39,7 @@ final class Pictures: XCTestCase {
         app.terminate()
         app.launchEnvironment["READ_ADD"] = bad.path + "/Letter.epub"
         app.launch()
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["OK"].waitForExistence(timeout: 10))
         shot("cannot-add")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]

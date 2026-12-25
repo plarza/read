@@ -83,10 +83,6 @@ struct RootView: View {
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.add(urls) }
         }
-        .alert(model.problem?.title ?? "", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
-            Button("OK") { model.problem = nil }
-        } message: {
-            Text(model.problem?.message ?? "")
-        }
+        .tells($model.problem) { ($0.title, $0.message) }
     }
 }
