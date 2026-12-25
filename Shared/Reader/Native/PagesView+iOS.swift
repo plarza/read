@@ -37,8 +37,9 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     /// The strip is being set from here, not by a finger.
     private var placing = false
     private var selectionWhenTouched = false
-    /// When the finger went down: a press long enough to select a word isn't also a tap.
-    private var touchedAt: TimeInterval = 0
+    /// The finger's touch and when it went down: a press long enough to select a word isn't also a tap. How long it lasted is
+    /// the touch's own to say. By the clock, a tap made while Read was busy for a moment counted as a long press, and was lost.
+    private var touch: (own: UITouch, down: TimeInterval)?
 
     private let scroller = UIScrollView()
     private var stack: Stack?
@@ -435,7 +436,7 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         if selectionWhenTouched { selectionWhenTouched = false; return }
-        guard ProcessInfo.processInfo.systemUptime - touchedAt < 0.35 else { return }
+        if let touch, touch.own.timestamp - touch.down >= 0.35 { return }
         let point = gesture.location(in: self)
         let surface = reader.paging ? strip.showing : tall.values.first { $0.frame.contains(gesture.location(in: scroller)) }
         if let surface, let sheet = surface.sheet {
@@ -453,7 +454,11 @@ final class PagesView: UIView, PageHost, UIScrollViewDelegate, UIGestureRecogniz
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // A tap that puts a selection away isn't also a tap on the page.
         selectionWhenTouched = showing?.selection != nil
-        touchedAt = touch.timestamp
+        self.touch = (touch, touch.timestamp)
+        #if DEBUG
+        // Tests: Read is busy for this many seconds whenever a finger goes down.
+        if let busy = LaunchSettings.environment["READ_BUSY"].flatMap(Double.init) { Thread.sleep(forTimeInterval: busy) }
+        #endif
         return true
     }
 }

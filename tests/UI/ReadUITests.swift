@@ -325,6 +325,23 @@ final class ReadUITests: XCTestCase {
         XCTAssertTrue(poll { self.left == full }, "\(left) pages left at full width, was \(full)")
     }
 
+    func testATapCountsHoweverBusyReadIs() {
+        app.launchEnvironment["READ_BUSY"] = "0.6"
+        app.terminate()
+        app.launch()
+        open("The Lantern Road", chapter: 5)
+        controls()
+        wait(app.buttons["reader.contents"])
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        XCTAssertTrue(poll { !self.app.buttons["reader.contents"].exists }, "a tap was lost")
+        let before = left
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        XCTAssertTrue(poll { self.left == before - 1 }, "a tap at the side was lost")
+        app.launchEnvironment["READ_BUSY"] = nil
+        app.terminate()
+        app.launch()
+    }
+
     func testALinkGoesToItsPlaceAndBackReturns() {
         open("The Lantern Road", chapter: 0)
         // Each page says which links are on it: turn until the one wanted is.
@@ -443,12 +460,9 @@ final class ReadUITests: XCTestCase {
 
     /// Brings the reader's controls, with a tap in the middle of the page.
     private func controls() {
-        // A tap while a chapter is still loading does nothing, so tap until they come.
+        // Once: a tap that does nothing is a fault, not a reason to tap again.
         let close = app.buttons["reader.close"]
-        for _ in 0..<6 where !close.exists {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            poll(1.5) { close.exists }
-        }
+        if !close.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
         wait(close)
     }
 
