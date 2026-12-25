@@ -24,7 +24,10 @@ struct ReadApp: App {
                 }
         }
         // An iPad's keyboard.
-        .commands { TextSizeCommands(model: model) }
+        .commands {
+            TextSizeCommands(model: model)
+            FindCommands(model: model)
+        }
     }
 }
 
@@ -72,7 +75,6 @@ struct RootView: View {
             // Over the library, not presented by it: a book opened at launch is there from the first frame.
             if let id = model.reading { ReaderScreen(id: id).id(id).environment(model) }
         }
-        .findShortcut(model)
         .quietTint()
         .sheet(isPresented: $model.showProfile) { ProfileView().environment(model) }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in

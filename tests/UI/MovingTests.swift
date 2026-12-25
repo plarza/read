@@ -28,6 +28,11 @@ final class MovingTests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 30))
         app.terminate()
         app.launch()
+        // Left open by an earlier run, the book opens at its page: back to the library.
+        if app.staticTexts["reader.remaining"].waitForExistence(timeout: 5) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            app.buttons["reader.close"].tap()
+        }
         XCTAssertTrue(app.buttons["filter.By the sea"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["library.continue"].exists)
         app.buttons["filter.By the sea"].tap()

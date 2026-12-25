@@ -152,33 +152,24 @@ extension Tint {
     var name: String { rawValue.capitalized }
 }
 
-/// ⌘F searches the open book, or the library: from the Edit menu on a Mac.
+/// ⌘F searches the open book, or the library: from the Edit menu, and from the keyboard of an iPhone or iPad whatever has focus.
 struct FindCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
-        CommandGroup(replacing: .textEditing) {
+        #if os(macOS)
+        let place = CommandGroupPlacement.textEditing
+        #else
+        // iOS leaves a replaced Edit group out, and its key with it.
+        let place = CommandGroupPlacement.toolbar
+        #endif
+        CommandGroup(replacing: place) {
             Button("Find…") { model.find() }.keyboardShortcut("f", modifiers: .command)
         }
     }
 }
 
 extension View {
-    /// ⌘F, from a keyboard on an iPhone or iPad, which has no menus for it.
-    func findShortcut(_ model: AppModel) -> some View {
-        #if os(iOS)
-        background {
-            Button("Find") { model.find() }
-                .keyboardShortcut("f", modifiers: .command)
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        }
-        #else
-        self
-        #endif
-    }
-
     /// Escape, from a keyboard, closes a reader's panel, which on an iPhone or iPad is a sheet the reader's own
     /// keys never reach.
     func closesOnEscape(_ model: AppModel) -> some View {

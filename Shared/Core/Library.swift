@@ -81,7 +81,7 @@ final class Library {
         }
         sync = AzaSync(core: data.sync())
         // The first look is waited for: the app opens on the library, or on the page it was left at, and never on nothing.
-        let (data, store) = (self.data, sync.store), first = Handed<(String, Records.Tables, Live?)>()
+        let (data, store) = (self.data, sync.store), first = Handed<(device: String, tables: Records.Tables, live: Live?)>()
         Task.detached {
             var tables = Records.Tables()
             let device = (try? await data.device()) ?? ""
@@ -93,13 +93,19 @@ final class Library {
             }
             first.give((device, tables, live))
         }
-        let (device, tables, live) = first.wait() ?? ("", Records.Tables(), nil)
-        (self.device, self.tables) = (device, tables)
-        records = Records.books(tables)
-        shelves = Self.sorted(tables.shelves)
-        if let live { follow(live) }
+        if let found = first.wait() { take(first: found) } else {
+            // A phone with its hands full: the library shows as soon as it's there.
+            Task { take(first: await first.late()) }
+        }
         let old = storage.old
         importing = records.isEmpty && FileManager.default.fileExists(atPath: old.appending(path: "records").path)
+    }
+
+    private func take(first found: (device: String, tables: Records.Tables, live: Live?)) {
+        (device, tables) = (found.device, found.tables)
+        records = Records.books(tables)
+        shelves = Self.sorted(tables.shelves)
+        if let live = found.live { follow(live) }
     }
 
     /// Takes in what the app before this one kept. Before the account is connected; again and again until all of it is over.
@@ -406,10 +412,13 @@ final class Library {
     }
 }
 
-/// A value one thread waits for and another gives, for two seconds at most.
+/// A value one thread makes and another waits for: two seconds at most, or for as long as it takes without blocking.
 private nonisolated final class Handed<Value>: @unchecked Sendable {
     private let given = DispatchSemaphore(value: 0)
     private var value: Value?
     func give(_ v: Value) { value = v; given.signal() }
     func wait() -> Value? { given.wait(timeout: .now() + 2) == .success ? value : nil }
+    func late() async -> Value {
+        await withCheckedContinuation { done in DispatchQueue.global().async { self.given.wait(); done.resume(returning: self.value!) } }
+    }
 }

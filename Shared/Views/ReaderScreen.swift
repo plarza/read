@@ -94,7 +94,6 @@ struct ReaderScreen: View {
             }
         }
         .environment(\.colorScheme, colors.scheme)
-        .findShortcut(model)
         // The keyboard is for a panel's search field: the page behind it stays as it is.
         .ignoresSafeArea(.keyboard)
         .quietTint()
@@ -102,13 +101,13 @@ struct ReaderScreen: View {
         // The colours sit beside the words on a page of its full size.
         .onChange(of: open?.hasSelection) { if open?.hasSelection == true { controls = false } }
         .sheet(isPresented: showing(.contents)) {
-            if let open { ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents).closesOnEscape(model).findShortcut(model) }
+            if let open { ContentsPanel(open: open, id: id) { jumped() }.environment(model).presentation(.contents).closesOnEscape(model) }
         }
         .sheet(isPresented: showing(.search)) {
-            if let open { BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search).closesOnEscape(model).findShortcut(model) }
+            if let open { BookSearchPanel(open: open, id: id) { jumped() }.environment(model).presentation(.search).closesOnEscape(model) }
         }
         .sheet(isPresented: showing(.appearance)) {
-            AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance).closesOnEscape(model).findShortcut(model)
+            AppearancePanel(typography: $typography, pdf: isPDF).presentation(.appearance).closesOnEscape(model)
         }
         #endif
         .focusable()

@@ -184,6 +184,9 @@ final class ReadUITests: XCTestCase {
         // In the library, the library's search field.
         app.typeKey("f", modifierFlags: .command)
         keyboardDetected()
+        // The first key only attaches the Simulator's keyboard, and is lost.
+        if !poll(2, { self.app.keyboards.firstMatch.exists }) { app.typeKey("f", modifierFlags: .command) }
+        XCTAssertTrue(poll { self.app.keyboards.firstMatch.exists }, "no search")
         app.typeText("cringle")
         XCTAssertEqual(app.searchFields.firstMatch.value as? String, "cringle")
         app.searchFields.firstMatch.buttons.firstMatch.tap()
