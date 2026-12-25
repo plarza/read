@@ -30,13 +30,16 @@ final class Setter: @unchecked Sendable {
 
     /// What's been measured, shared by looks that differ only in colour.
     private final class Known: @unchecked Sendable {
-        let lock = NSLock()
+        let lock = NSLock(), fonts = NSLock()
         var index: [UInt64: Int32] = [:]
         var words: [Word] = []
         var carets: [Float] = []
         var fontNumbers: [ObjectIdentifier: Int] = [:]
         var metrics: [FontMetrics] = []
         var multiples: [CGFloat: CGFloat] = [:]
+        /// What stands in for a face that lacks a script's letters, by the face and the script.
+        var stood: [Stood: CTFont] = [:]
+        struct Stood: Hashable { var font: ObjectIdentifier, hebrew: Bool }
     }
 
     convenience init(look: Look, fonts: Fonts) { self.init(look, fonts, Known()) }
@@ -213,6 +216,28 @@ final class Setter: @unchecked Sendable {
         return out.map { $0! }
     }
 
+    /// Sets Arabic's and Hebrew's letters in the font that stands in where the face has none, found once and held. Core Text
+    /// would find it too, but anew for every line, and let go of it with the line: its drawn letters go with it, and drawing
+    /// them again was a hundred milliseconds a page.
+    private func standIn(_ text: CFMutableAttributedString, _ units: ArraySlice<UInt16>, _ font: CTFont, from start: Int) {
+        func script(_ u: UInt16) -> Int { u < 0x590 ? 0 : u <= 0x5FF || (u >= 0xFB1D && u <= 0xFB4F) ? 1 : u <= 0x8FF || (u >= 0xFB50 && u <= 0xFDFF) || (u >= 0xFE70 && u <= 0xFEFE) ? 2 : 0 }
+        var k = units.startIndex
+        while k < units.endIndex {
+            let own = script(units[k])
+            guard own > 0 else { k += 1; continue }
+            let first = k
+            while k < units.endIndex, script(units[k]) == own { k += 1 }
+            let key = Known.Stood(font: ObjectIdentifier(font), hebrew: own == 1)
+            let stood = known.fonts.withLock { () -> CTFont in
+                if let held = known.stood[key] { return held }
+                let found = CTFontCreateForString(font, (own == 1 ? "\u{5D0}" : "\u{627}") as CFString, CFRange(location: 0, length: 1))
+                known.stood[key] = found
+                return found
+            }
+            if stood !== font { CFAttributedStringSetAttribute(text, CFRange(location: start + first - units.startIndex, length: k - first), kCTFontAttributeName, stood) }
+        }
+    }
+
     /// Which way a word runs: 1 for right to left throughout, 0 for the other way, -1 for both.
     private static func way(_ units: ArraySlice<UInt16>) -> Int {
         var right = false, left = false
@@ -246,7 +271,11 @@ final class Setter: @unchecked Sendable {
             text.append(0x20)
         }
         let string = text.withUnsafeBufferPointer { CFStringCreateWithCharacters(nil, $0.baseAddress, $0.count)! }
-        let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, string, attributes(font) as CFDictionary))
+        let set = CFAttributedStringCreateMutable(nil, 0)!
+        CFAttributedStringReplaceString(set, CFRange(location: 0, length: 0), string)
+        CFAttributedStringSetAttributes(set, CFRange(location: 0, length: text.count), attributes(font) as CFDictionary, true)
+        standIn(set, text[...], font, from: 0)
+        let line = CTLineCreateWithAttributedString(set)
         // Where every character starts, read off the glyphs in one pass, and how tall each stretch is.
         var x = [Float](repeating: .nan, count: text.count + 1), tall: [(range: CFRange, ascent: Float, descent: Float)] = []
         for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
@@ -343,6 +372,7 @@ final class Setter: @unchecked Sendable {
             var a = attributes(font(style))
             if let colors { a[kCTForegroundColorAttributeName] = style.link >= 0 ? colors.link : colors.ink }
             CFAttributedStringSetAttributes(out, CFRange(location: from - range.lowerBound, length: to - from), a as CFDictionary, true)
+            standIn(out, c.units[from..<to], font(style), from: from - range.lowerBound)
             k += 1
         }
         for (at, size) in pictures where range.contains(at) {

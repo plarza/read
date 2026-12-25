@@ -38,8 +38,9 @@ final class SelectionRect: UITextSelectionRect {
 /// loupe, and Copy, Look Up and Translate are the system's own, through `UITextInteraction` over this view's `UITextInput`.
 ///
 /// A page is a picture made away from the main thread, so turning to it only moves it.
-class Surface: UIView, UITextInput {
-    private(set) var sheet: Sheet?
+class Surface: UIView, UITextInput, PageSurface {
+    var slot = 0
+    private(set) var sheet: (any Leaf)?
     /// Highlights and the search result, drawn under the text.
     private(set) var marks: [Mark] = []
     private(set) var look = Look()
@@ -52,8 +53,8 @@ class Surface: UIView, UITextInput {
     /// The picture shows what was last asked for.
     private(set) var ready = false
 
+    var shown: (marks: [Mark], look: Look) { (marks, look) }
     var range: NSRange { sheet.map { NSRange($0.range) } ?? NSRange(location: 0, length: 0) }
-    var chapter: Chapter? { sheet?.chapter }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -66,24 +67,25 @@ class Surface: UIView, UITextInput {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Shows a sheet. `now`: before this returns; otherwise as soon as its picture is made.
-    func show(_ sheet: Sheet?, marks: [Mark], look: Look, now: Bool) {
-        if let sheet, let held = self.sheet, held == sheet, marks == self.marks, look == self.look, ready || !now { return }
+    func show(_ sheet: (any Leaf)?, marks: [Mark], look: Look, now: Bool) {
+        if let sheet, let held = self.sheet, held.key == sheet.key, marks == self.marks, look == self.look, ready || !now { return }
+        sharpen(nil, 1)
         (self.sheet, self.marks, self.look) = (sheet, marks, look)
         asked += 1
         ready = false
         guard let sheet, bounds.width > 0 else { layer.contents = nil; return }
         let (size, scale, paper, mine) = (bounds.size, traitCollection.displayScale, paper, asked)
         if now {
-            put(sheet.picture(size, paper: paper, marks: marks, look: look, scale: scale))
+            put(sheet.picture(CGRect(origin: .zero, size: size), paper: paper, marks: marks, look: look, scale: scale))
         } else {
             Task { [weak self] in
-                let image = await Self.make(sheet, size, paper, marks, look, scale)
+                let image = await Self.make(sheet, CGRect(origin: .zero, size: size), paper, marks, look, scale)
                 if let self, self.asked == mine { self.put(image) }
             }
         }
     }
 
-    fileprivate func take(_ sheet: Sheet, _ marks: [Mark], _ look: Look) { (self.sheet, self.marks, self.look) = (sheet, marks, look) }
+    fileprivate func take(_ sheet: any Leaf, _ marks: [Mark], _ look: Look) { (self.sheet, self.marks, self.look) = (sheet, marks, look) }
 
     private func put(_ image: CGImage?) {
         CATransaction.begin()
@@ -95,8 +97,32 @@ class Surface: UIView, UITextInput {
     }
 
     @concurrent
-    private nonisolated static func make(_ sheet: Sheet, _ size: CGSize, _ paper: CGColor, _ marks: [Mark], _ look: Look, _ scale: CGFloat) async -> CGImage? {
-        sheet.picture(size, paper: paper, marks: marks, look: look, scale: scale)
+    fileprivate nonisolated static func make(_ sheet: any Leaf, _ part: CGRect, _ paper: CGColor, _ marks: [Mark], _ look: Look, _ scale: CGFloat) async -> CGImage? {
+        sheet.picture(part, paper: paper, marks: marks, look: look, scale: scale)
+    }
+
+    // MARK: Closer
+
+    private lazy var sharp: CALayer = {
+        let made = CALayer()
+        made.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        layer.addSublayer(made)
+        return made
+    }()
+    private var sharpened = 0
+
+    /// Draws a stretch of it again, so many times as fine, over the picture; or, given nothing, takes that away.
+    func sharpen(_ part: CGRect?, _ closer: CGFloat) {
+        sharpened += 1
+        guard let part, let sheet, part.width > 1, part.height > 1 else { if sharpened > 1 { sharp.isHidden = true }; return }
+        let (mine, paper, marks, look, scale) = (sharpened, paper, marks, look, traitCollection.displayScale * closer)
+        Task { [weak self] in
+            let image = await Self.make(sheet, part, paper, marks, look, scale)
+            guard let self, sharpened == mine else { return }
+            sharp.frame = part
+            sharp.contents = image
+            sharp.isHidden = false
+        }
     }
 
     // MARK: Where things are
@@ -125,8 +151,8 @@ class Surface: UIView, UITextInput {
     }
 
     override func copy(_ sender: Any?) {
-        guard let selected, let chapter else { return }
-        UIPasteboard.general.string = chapter.string.substring(with: selected).replacing("\u{FFFC}", with: "")
+        guard let selected, let sheet else { return }
+        UIPasteboard.general.string = sheet.words.substring(with: selected).replacing("\u{FFFC}", with: "")
     }
 
     // MARK: UITextInput
@@ -159,9 +185,9 @@ class Surface: UIView, UITextInput {
     func replace(_ range: UITextRange, withText text: String) {}
 
     func text(in range: UITextRange) -> String? {
-        guard let r = (range as? TextRange)?.range, let chapter else { return nil }
-        let clamped = NSIntersectionRange(r, NSRange(location: 0, length: chapter.length))
-        return chapter.string.substring(with: clamped)
+        guard let r = (range as? TextRange)?.range, let sheet else { return nil }
+        let clamped = NSIntersectionRange(r, NSRange(location: 0, length: sheet.words.length))
+        return sheet.words.substring(with: clamped)
     }
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {
@@ -206,7 +232,7 @@ class Surface: UIView, UITextInput {
     }
 
     func baseWritingDirection(for position: UITextPosition, in direction: UITextStorageDirection) -> NSWritingDirection {
-        chapter.map { $0.runsRightToLeft(at: (position as? TextPosition)?.offset ?? 0) ? .rightToLeft : .leftToRight } ?? .natural
+        sheet.map { $0.rightToLeft(at: (position as? TextPosition)?.offset ?? 0) ? .rightToLeft : .leftToRight } ?? .natural
     }
     func setBaseWritingDirection(_ writingDirection: NSWritingDirection, for range: UITextRange) {}
 
@@ -245,40 +271,63 @@ class Surface: UIView, UITextInput {
     var followed: (URL) -> Void = { _ in }
 }
 
-/// Draws itself in tiles as it scrolls into view, so a chapter many screens long is never one huge picture.
-nonisolated final class TiledLayer: CATiledLayer {
-    override class func fadeDuration() -> CFTimeInterval { 0 }
-}
-
-/// A whole chapter as one tall surface, for a scroll.
+/// A whole chapter, or a PDF's page, in the scroll: drawn in bands, those the window is over before the frame they're seen in,
+/// those near it ahead of time.
 final class TallSurface: Surface {
-    override class var layerClass: AnyClass { TiledLayer.self }
-
-    private struct Shown { var sheet: Sheet?, marks: [Mark] = [], look = Look(), scale: CGFloat = 2 }
-    private nonisolated let lock = NSLock()
-    private nonisolated(unsafe) var shown = Shown()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        if let tiled = layer as? CATiledLayer {
-            tiled.tileSize = CGSize(width: 1024, height: 1024)
-            tiled.levelsOfDetail = 1
-        }
+    private nonisolated final class Band: CALayer {
+        nonisolated(unsafe) var ready = false, asked = 0
+        override func action(forKey event: String) -> (any CAAction)? { nil }
     }
+    private static let height: CGFloat = 512
+    private var bands: [Int: Band] = [:]
+    /// Counts what's shown, so that a band drawn of something older isn't.
+    private var turn = 0
 
-    required init?(coder: NSCoder) { fatalError() }
-
-    /// Tiles draw on other threads: they read a copy taken on this one.
-    func show(tall sheet: Sheet, marks: [Mark], look: Look) {
+    func show(tall sheet: any Leaf, marks: [Mark], look: Look) {
+        if let held = self.sheet, held.key == sheet.key, marks == self.marks, look == self.look { return }
+        let same = self.sheet?.key == sheet.key
         take(sheet, marks, look)
-        lock.withLock { shown = Shown(sheet: sheet, marks: marks, look: look, scale: traitCollection.displayScale) }
-        setNeedsDisplay()
+        turn += 1
+        // The same words marked anew keep their picture until the new one is there.
+        for band in bands.values { if same { band.ready = false } else { band.removeFromSuperlayer() } }
+        if !same { bands = [:] }
     }
 
-    nonisolated override func draw(_ rect: CGRect) {
-        guard let context = UIGraphicsGetCurrentContext() else { return }
-        let s = lock.withLock { shown }
-        s.sheet?.draw(in: context, clip: rect, marks: s.marks, look: s.look, scale: s.scale)
+    /// The window is here, in its own coordinates.
+    func see(_ window: CGRect) {
+        guard let sheet, bounds.height > 0 else { return }
+        let count = Int((bounds.height / Self.height).rounded(.up))
+        func covered(_ r: CGRect) -> Range<Int> {
+            let a = min(count, max(0, Int((r.minY / Self.height).rounded(.down)))), b = min(count, max(0, Int((r.maxY / Self.height).rounded(.up))))
+            return a..<max(a, b)
+        }
+        let now = covered(window), near = covered(window.insetBy(dx: 0, dy: -window.height * 1.5)), kept = covered(window.insetBy(dx: 0, dy: -window.height * 4))
+        for (k, band) in bands where !kept.contains(k) { band.removeFromSuperlayer(); bands[k] = nil }
+        for k in near {
+            let band = bands[k] ?? {
+                let made = Band()
+                made.contentsScale = traitCollection.displayScale
+                layer.insertSublayer(made, at: 0)
+                bands[k] = made
+                return made
+            }()
+            let part = CGRect(x: 0, y: CGFloat(k) * Self.height, width: bounds.width, height: min(Self.height, bounds.height - CGFloat(k) * Self.height))
+            if band.frame != part { band.frame = part; band.ready = false; band.asked = 0 }
+            if band.ready { continue }
+            if now.contains(k) {
+                band.contents = sheet.picture(part, paper: paper, marks: marks, look: look, scale: traitCollection.displayScale)
+                (band.ready, band.asked) = (true, turn)
+            } else if band.asked != turn {
+                band.asked = turn
+                let (mine, paper, marks, look, scale) = (turn, paper, marks, look, traitCollection.displayScale)
+                Task { [weak self, weak band] in
+                    let image = await Self.make(sheet, part, paper, marks, look, scale)
+                    guard let self, let band, turn == mine, !band.ready, band.frame == part else { return }
+                    band.contents = image
+                    band.ready = true
+                }
+            }
+        }
     }
 }
 #endif

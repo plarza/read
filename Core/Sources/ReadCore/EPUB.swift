@@ -53,8 +53,8 @@ public struct Publication: Sendable {
     public func share(_ index: Int) -> Double { chapters.indices.contains(index) ? starts[index + 1] - starts[index] : 0 }
     public func chapter(path: String) -> Int? { numbers[path] }
     /// The first chapter of the main flow: books often open with a cover that's all picture.
-    public var first: Int { chapters.firstIndex(where: \.linear) ?? 0 }
-    public var last: Int { chapters.lastIndex(where: \.linear) ?? max(0, chapters.count - 1) }
+    public var first: Int { chapters.firstIndex { $0.linear } ?? 0 }
+    public var last: Int { chapters.lastIndex { $0.linear } ?? max(0, chapters.count - 1) }
     /// The contents line a chapter falls under: the last one at or before it.
     public func entry(chapter: Int) -> Entry? { contents.last { (numbers[$0.path] ?? .max) <= chapter } }
 }

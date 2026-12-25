@@ -1,3 +1,4 @@
+import AzaUI
 import SwiftUI
 
 /// Where you are, and a bar of the book's chapters to go anywhere in it. Dragging moves from where you are, not
@@ -23,9 +24,9 @@ struct Scrubber: View {
 
         var name: String {
             switch self {
-            case .pages: "Page by Page"
-            case .chapters: "Chapter by Chapter"
-            case .book: "Whole Book"
+            case .pages: "Page by page"
+            case .chapters: "Chapter by chapter"
+            case .book: "Whole book"
             }
         }
     }
@@ -45,18 +46,18 @@ struct Scrubber: View {
         VStack(spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text((held == nil ? open.heading : open.contents.last { $0.progress <= at + 0.0001 }?.title) ?? title)
-                    .font(.footnote.weight(.semibold))
+                    .type(.label)
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 Text(page.map { "p \($0.page + 1) of \($0.of) · \(at.percent)" } ?? at.percent)
-                    .font(.footnote)
+                    .type(.note)
                     .monospacedDigit()
-                    .foregroundStyle(.primary.opacity(0.7))
+                    .foregroundStyle(Color.quiet)
                     .lineLimit(1)
             }
             .accessibilityHidden(true)
             Text(drag?.moved == true ? drag?.speed.name ?? "" : "")
-                .font(.caption2.weight(.semibold))
+                .type(.note)
                 .foregroundStyle(.tint)
                 .frame(maxWidth: .infinity, minHeight: 14, alignment: .leading)
                 .accessibilityHidden(true)
@@ -66,14 +67,13 @@ struct Scrubber: View {
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: Measure.card))
         .frame(maxWidth: 560)
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
-        .sensoryFeedback(trigger: Notch(part: part, page: drag?.speed == .pages ? page?.page : nil)) { old, new in
-            guard drag?.moved == true else { return nil }
-            if old.part != new.part { return .impact(weight: .light) }
-            return old.page != new.page && new.page != nil ? .selection : nil
+        .onChange(of: Notch(part: part, page: drag?.speed == .pages ? page?.page : nil)) { old, new in
+            guard drag?.moved == true else { return }
+            if old.part != new.part { Haptic.grab.play() } else if old.page != new.page, new.page != nil { Haptic.tick.play() }
         }
     }
 
@@ -111,7 +111,7 @@ struct Scrubber: View {
                 .frame(width: 22, height: 22)
                 .scaleEffect(drag?.moved == true ? 1.2 : 1)
                 .offset(x: Self.x(of: at, part: current, usable: usable, gap: gap) - 11)
-                .animation(.snappy(duration: 0.15), value: drag?.moved == true)
+                .motion(.touch, value: drag?.moved == true)
                 .allowsHitTesting(false)
         }
         .frame(height: Self.bar)
@@ -129,8 +129,8 @@ struct Scrubber: View {
             @unknown default: break
             }
         }
-        .accessibilityAction(named: "Next Chapter") { jump(to: current + 1, parts: parts) }
-        .accessibilityAction(named: "Previous Chapter") { jump(to: current - 1, parts: parts) }
+        .accessibilityAction(named: "Next chapter") { jump(to: current + 1, parts: parts) }
+        .accessibilityAction(named: "Previous chapter") { jump(to: current - 1, parts: parts) }
         .accessibilityIdentifier("reader.scrubber")
     }
 

@@ -6,7 +6,6 @@ min_version = "2026.11.0"
 xcodegen = "2.49.0"
 
 [env]
-SIMULATOR = "Read Tests"
 ASC_KEY_ID = "JH8H9T3AN9"
 ASC_ISSUER_ID = "570b1823-77bf-407c-b0a6-8b4c726f5741"
 
@@ -28,23 +27,6 @@ sources = ["tests/make-fixtures.py"]
 outputs = { auto = true }
 run = "python3 tests/make-fixtures.py >/dev/null"
 
-[tasks.simulator]
-description = "Boots the \"Read Tests\" simulator, made on the newest iOS and iPhone Pro if it's missing"
-shell = "bash -euo pipefail -c"
-run = '''
-udid() { xcrun simctl list devices available -j | python3 -c 'import json, os, sys
-print(next((d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"] == os.environ["SIMULATOR"]), ""))'; }
-sim=$(udid)
-if [[ -z $sim ]]; then
-  read -r runtime type < <(xcrun simctl list runtimes available -j | python3 -c 'import json, sys
-for r in reversed([r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"]):
-    phones = [t["identifier"] for t in r["supportedDeviceTypes"] if t["productFamily"] == "iPhone" and "Pro" in t["name"] and "Max" not in t["name"]]
-    if phones: print(r["identifier"], phones[0]); break')
-  xcrun simctl create "$SIMULATOR" "$type" "$runtime" >/dev/null
-fi
-xcrun simctl bootstatus "$SIMULATOR" -b >/dev/null
-'''
-
 [tasks."build:tests"]
 description = "The iPhone app and its test bundles for the simulator, into build/"
 depends = ["project"]
@@ -54,24 +36,10 @@ outputs = ["build/Build/Products/Debug-iphonesimulator/ReadUITests-Runner.app/In
 run = "xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 -skipMacroValidation -quiet build-for-testing"
 
 [tasks.test]
-description = "UI tests end to end on the simulator, or the ones named: mise run test testSearchInsideABookListsEveryMatchAndGoesToOne"
-depends = ["test:core", "build:tests", "fixtures", "simulator"]
-shell = "bash -euo pipefail -c"
+description = "UI tests end to end on the shared simulator, or the ones named: mise run test testSearchInsideABookListsEveryMatchAndGoesToOne"
+depends = ["test:core", "build:tests", "fixtures"]
 usage = 'arg "[test]..." var=#true help="UI tests to run, by name"'
-run = '''
-# A booted simulator is a whole iOS left running: about a tenth of a core, for as long as it's up.
-trap 'xcrun simctl shutdown "$SIMULATOR" >/dev/null 2>&1 || true' EXIT
-# Every run starts from a fresh install: nothing a previous run (or you) did carries over.
-xcrun simctl uninstall "$SIMULATOR" network.aza.read 2>/dev/null || true
-only=()
-for name in ${usage_test:-}; do only+=("-only-testing:ReadUITests/ReadUITests/$name"); done
-# One run at a time across every checkout, on one simulator with no clones; never on this Mac's own screen.
-lockf -t 1800 /tmp/read-ui-tests.lock taskpolicy -c utility \
-  xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination "platform=iOS Simulator,name=$SIMULATOR" \
-  -derivedDataPath build -parallel-testing-enabled NO -collect-test-diagnostics never \
-  -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300 \
-  -quiet test-without-building "${only[@]}"
-'''
+run = 'scripts/ui-tests.sh ${usage_test:-}'
 
 [tasks."test:core"]
 description = "The engine that sets a page, on the Mac"
@@ -123,14 +91,14 @@ exec build/Build/Products/Release/read-import "$HOME/Library/Application Support
 
 [tasks.pictures]
 description = "Every screen, light and dark, on the simulator, into build/pictures"
-depends = ["build:tests", "fixtures", "simulator"]
+depends = ["build:tests", "fixtures"]
 shell = "bash -euo pipefail -c"
 run = '''
 mkdir -p build/pictures
 for dark in 0 1; do
   TEST_RUNNER_READ_PICTURES=$PWD/build/pictures TEST_RUNNER_READ_BOOKS=$PWD/tests/fixtures TEST_RUNNER_READ_DARK=$dark \\
-    xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination "platform=iOS Simulator,name=$SIMULATOR" -derivedDataPath build \\
-    -parallel-testing-enabled NO -collect-test-diagnostics never -quiet test-without-building -only-testing:ReadUITests/Pictures
+    ~/aza/rebuild/sim.sh read xcodebuild test-without-building -xctestrun $(ls build/Build/Products/Read-iOS_*.xctestrun) -destination "id=%UDID%" \\
+    -parallel-testing-enabled NO -collect-test-diagnostics never -quiet -only-testing:ReadUITests/Pictures
 done
 '''
 

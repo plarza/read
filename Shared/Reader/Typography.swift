@@ -123,8 +123,8 @@ nonisolated struct PaperColors: Equatable, Sendable {
     static let grey = PaperColors(page: "3A3A3C", ink: "E3E3E6", link: "7DB7FF", dark: true)
     static let black = PaperColors(page: "000000", ink: "C9C9CE", link: "6CB0FF", dark: true)
 
-    var pageColor: Color { Color(hex6: page) }
-    var inkColor: Color { Color(hex6: ink) }
+    var pageColor: Color { Color(hex6: page) } // aza: the paper, which the reader chooses
+    var inkColor: Color { Color(hex6: ink) } // aza: its ink
 
     var scheme: ColorScheme { dark ? .dark : .light }
 }
@@ -141,11 +141,11 @@ extension Color {
 extension Tint {
     var color: Color {
         switch self {
-        case .yellow: Color(hex6: "FFD60A")
-        case .green: Color(hex6: "34C759")
-        case .blue: Color(hex6: "0A84FF")
-        case .pink: Color(hex6: "FF375F")
-        case .purple: Color(hex6: "BF5AF2")
+        case .yellow: Color(hex6: "FFD60A") // aza: a highlighter\'s own colours
+        case .green: Color(hex6: "34C759") // aza: a highlighter\'s own colours
+        case .blue: Color(hex6: "0A84FF") // aza: a highlighter\'s own colours
+        case .pink: Color(hex6: "FF375F") // aza: a highlighter\'s own colours
+        case .purple: Color(hex6: "BF5AF2") // aza: a highlighter\'s own colours
         }
     }
 

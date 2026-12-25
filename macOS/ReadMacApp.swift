@@ -33,7 +33,7 @@ struct ReadMacApp: App {
         }
 
         Settings {
-            ProfileView().environment(model).frame(width: 520, height: 620)
+            ReadSettings().environment(model).frame(minWidth: 480, idealWidth: 860, minHeight: 480, idealHeight: 640)
                 .azaUI(AppModel.app, accent: AppModel.accent, asksAtLaunch: false)
         }
     }
@@ -81,12 +81,12 @@ struct MacRootView: View {
                 ProfileButton(size: 28) { openSettings() }
                     .environment(\.accent, .primary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(account.profile?.name ?? "Sign In")
-                        .font(.subheadline.weight(.medium))
+                    Text(account.profile?.name ?? "Sign in")
+                        .type(.detail)
                         .lineLimit(1)
                     Text(syncLine)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .type(.note)
+                        .foregroundStyle(Color.quiet)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -95,7 +95,7 @@ struct MacRootView: View {
             .padding(.vertical, 10)
             .contentShape(.rect)
         }
-        .buttonStyle(RowStyle())
+        .buttonStyle(PressStyle(corner: Corner.small))
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         .accessibilityIdentifier("profile")
@@ -117,7 +117,7 @@ struct MacRootView: View {
             NavigationSplitView {
                 List(selection: Binding(get: { model.filter }, set: { model.filter = $0 ?? .all })) {
                     Section("Library") {
-                        SidebarLabel("All Books", "books.vertical").tag(LibraryFilter.all)
+                        SidebarLabel("All books", "books.vertical").tag(LibraryFilter.all)
                             .badge(model.library.books.count)
                         SidebarLabel("Reading", "book").tag(LibraryFilter.reading)
                             .badge(model.library.books.filter(LibraryFilter.reading.includes).count)
@@ -130,12 +130,12 @@ struct MacRootView: View {
                                 .badge(model.library.books(on: shelf).count)
                                 .contextMenu {
                                     Button("Rename") { naming = ShelfName(shelf: shelf.id, text: shelf.name) }
-                                    Button("Delete Shelf", role: .destructive) { removing = shelf }
+                                    Button("Delete shelf", role: .destructive) { removing = shelf }
                                 }
                         }
-                        Button { naming = ShelfName() } label: { SidebarLabel("New Shelf", "plus") }
+                        Button { naming = ShelfName() } label: { SidebarLabel("New shelf", "plus") }
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.quiet)
                             .accessibilityIdentifier("shelf.new")
                     }
                 }
@@ -150,17 +150,17 @@ struct MacRootView: View {
                     }
                     .searchable(text: $model.query, isPresented: $model.searching, prompt: "Titles, authors and words inside")
             }
-            .opacity(model.reading == nil ? 1 : 0)
-            .allowsHitTesting(model.reading == nil)
+            .modifier(Behind())
             if let id = model.reading {
-                ReaderScreen(id: id).id(id)
+                Opened(id: id).id(id)
                     .toolbarVisibility(.hidden, for: .windowToolbar)
             }
         }
         .quietTint()
+        .modifier(Prepares())
         .shelfNaming($naming)
         .confirmationDialog("Delete “\(removing?.name ?? "")”?", item: $removing, titleVisibility: .visible) { shelf in
-            Button("Delete Shelf", role: .destructive) {
+            Button("Delete shelf", role: .destructive) {
                 if model.filter == .shelf(shelf.id) { model.filter = .all }
                 model.library.remove(shelf: shelf.id)
             }
@@ -192,7 +192,7 @@ struct SidebarLabel: View {
         Label {
             Text(title)
         } icon: {
-            Image(systemName: symbol).foregroundStyle(.secondary)
+            Image(systemName: symbol).foregroundStyle(Color.quiet)
         }
     }
 }

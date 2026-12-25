@@ -25,6 +25,13 @@ final class AccountSync {
     }
     /// The account has no room left. aza-sync says so of records; of a book that doesn't fit, only in the node's words.
     var full: Bool { library.sync.status.state == .full || library.sync.status.problem?.contains("storage limit reached") == true }
+    /// How the books stand with the account, as the settings say it.
+    var standing: AzaUI.SyncStatus.State {
+        if full { return .full }
+        if library.problem == nil, case .offline = library.sync.status.state { return .offline }
+        if let problem { return .problem(problem) }
+        return running ? .syncing : .done(lastSynced)
+    }
     var running: Bool { library.sync.status.state == .syncing }
     var lastSynced: Date? { library.sync.status.last.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     /// Files this device is still sending.

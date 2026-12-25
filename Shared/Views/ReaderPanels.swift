@@ -51,7 +51,7 @@ struct ContentsPanel: View {
         let current = open.currentLine
         return Group {
             if lines.isEmpty {
-                Empty("No Contents")
+                Empty("No contents")
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -87,7 +87,7 @@ struct ContentsPanel: View {
                 ZStack {
                     Color.clear.frame(height: 1)
                     if current { Circle().fill(Appearance.shared.tint).frame(width: 8, height: 8) }
-                    else if read { Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(.primary.opacity(0.4)).accessibilityLabel("Read") }
+                    else if read { Image(systemName: "checkmark").type(.note).foregroundStyle(.primary.opacity(0.4)).accessibilityLabel("Read") }
                 }
                 .frame(width: 14)
                 Text(line.title)
@@ -99,15 +99,15 @@ struct ContentsPanel: View {
                     .padding(.leading, CGFloat(min(line.level, 3)) * 14)
                 Spacer(minLength: 12)
                 Text(current ? "You’re here" : line.progress.percent)
-                    .font(.footnote.weight(current ? .semibold : .regular))
+                    .type(.note)
                     .monospacedDigit()
-                    .foregroundStyle(.primary.opacity(0.6))
+                    .foregroundStyle(Color.quiet)
             }
             .padding(.horizontal, 8)
-            .frame(minHeight: Design.row)
-            .background(current ? AnyShapeStyle(.primary.opacity(0.06)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12))
+            .frame(minHeight: Measure.row)
+            .background(current ? Color.pressed : .clear, in: .rect(cornerRadius: Corner.medium))
         }
-        .buttonStyle(RowStyle())
+        .buttonStyle(PressStyle(corner: Corner.medium))
         .accessibilityIdentifier("contents.line.\(line.id)")
         .accessibilityAddTraits(current ? .isSelected : [])
     }
@@ -127,7 +127,7 @@ struct ContentsPanel: View {
     private func highlights(_ list: [Highlight]) -> some View {
         Group {
             if list.isEmpty {
-                Empty("No Highlights")
+                Empty("No highlights")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -153,7 +153,7 @@ struct ContentsPanel: View {
             done()
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                RoundedRectangle(cornerRadius: 1.5).fill(highlight.tint.color).frame(width: 3)
+                Capsule().fill(highlight.tint.color).frame(width: 3)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(highlight.text)
                         .font(.system(.callout, design: .serif))
@@ -161,24 +161,24 @@ struct ContentsPanel: View {
                         .lineLimit(6)
                         .multilineTextAlignment(.leading)
                     Text("\(highlight.progress.percent) · \(highlight.made.formatted(.dateTime.day().month(.abbreviated).year()))")
-                        .font(.caption)
+                        .type(.note)
                         .monospacedDigit()
-                        .foregroundStyle(.primary.opacity(0.6))
+                        .foregroundStyle(Color.quiet)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
         }
-        .buttonStyle(RowStyle())
-        .contextMenu { Button("Remove Highlight", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
+        .buttonStyle(PressStyle(corner: Corner.medium))
+        .contextMenu { Button("Remove highlight", systemImage: "trash", role: .destructive) { open.remove(highlight: highlight.id) } }
         .accessibilityIdentifier("highlight.\(highlight.id)")
     }
 
     private func bookmarks(_ list: [Bookmark]) -> some View {
         Group {
             if list.isEmpty {
-                Empty("No Bookmarks")
+                Empty("No bookmarks")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -204,31 +204,31 @@ struct ContentsPanel: View {
             done()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Image(systemName: "bookmark.fill").font(.caption).foregroundStyle(Appearance.shared.tint)
+                Image(systemName: "bookmark.fill").type(.note).foregroundStyle(Appearance.shared.tint)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(mark.text.isEmpty ? "Bookmark" : mark.text)
                         .font(.system(.callout, design: .serif))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Text("\(mark.progress.percent) · \(mark.made.formatted(.dateTime.day().month(.abbreviated).year()))")
-                        .font(.caption)
+                        .type(.note)
                         .monospacedDigit()
-                        .foregroundStyle(.primary.opacity(0.6))
+                        .foregroundStyle(Color.quiet)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
         }
-        .buttonStyle(RowStyle())
-        .contextMenu { Button("Remove Bookmark", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
+        .buttonStyle(PressStyle(corner: Corner.medium))
+        .contextMenu { Button("Remove bookmark", systemImage: "trash", role: .destructive) { open.remove(bookmark: mark.id) } }
         .accessibilityIdentifier("bookmark.\(mark.id)")
     }
 
     private func groupHeader(_ title: String) -> some View {
         Text(title.isEmpty ? " " : title)
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(.primary.opacity(0.7))
+            .type(.label)
+            .foregroundStyle(Color.quiet)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
@@ -252,7 +252,7 @@ struct BookSearchPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SearchField(text: $text, prompt: "Search this book", typing: $typing)
+            FindField(text: $text, prompt: "Search this book", typing: $typing)
                 .padding(.horizontal, 16)
                 .padding(.top, ContentsPanel.top)
                 .padding(.bottom, 12)
@@ -275,11 +275,9 @@ struct BookSearchPanel: View {
         if hits.isEmpty {
             Group {
                 if textless {
-                    Empty("No Text to Search")
+                    Empty("No text to search")
                 } else if !searched.isEmpty, !SearchQuery(searched).isEmpty, searched == text {
-                    Empty("No Results")
-                } else if model.library.indexing > 0 {
-                    Empty("Preparing Search…")
+                    Empty("No results")
                 } else {
                     Color.clear
                 }
@@ -289,8 +287,8 @@ struct BookSearchPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     Text(hits.count == 1 ? "1 match" : "\(hits.count) matches")
-                        .font(.footnote)
-                        .foregroundStyle(.primary.opacity(0.6))
+                        .type(.note)
+                        .foregroundStyle(Color.quiet)
                         .padding(.horizontal, 8)
                         .padding(.top, 10)
                     ForEach(groups, id: \.part) { group in
@@ -307,13 +305,13 @@ struct BookSearchPanel: View {
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 9)
                                 }
-                                .buttonStyle(RowStyle())
+                                .buttonStyle(PressStyle(corner: Corner.medium))
                                 .accessibilityIdentifier("search.hit")
                             }
                         } header: {
                             Text(heading(group.part))
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.primary.opacity(0.7))
+                                .type(.label)
+                                .foregroundStyle(Color.quiet)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 8)
@@ -345,15 +343,15 @@ struct BookSearchPanel: View {
     }
 }
 
-/// A search field: a quiet capsule with the glass's symbol and a way to clear it.
-struct SearchField: View {
+/// Read's own only until AzaUI's `SearchField` can be given the keyboard: the panel opens with it, and ⌘F brings it back.
+struct FindField: View {
     @Binding var text: String
     var prompt: String
     var typing: FocusState<Bool>.Binding
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.primary.opacity(0.7)).font(.subheadline.weight(.medium))
+            Image(systemName: "magnifyingglass").foregroundStyle(Color.quiet).type(.detail)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
                 .focused(typing)
@@ -382,7 +380,7 @@ struct Snippet: View {
 
     var body: some View {
         var match = AttributedString(hit.match)
-        match.backgroundColor = Color.yellow.opacity(0.35)
+        match.backgroundColor = Color.found
         match.foregroundColor = .primary
         var before = AttributedString(hit.before)
         before.foregroundColor = .primary.opacity(0.7)
@@ -421,7 +419,7 @@ struct AppearancePanel: View {
             }
         }
         .quietTint()
-        .padding(Design.margin)
+        .padding(Measure.edge)
         #if os(iOS)
         .padding(.top, 8)
         #endif
@@ -430,66 +428,53 @@ struct AppearancePanel: View {
     }
 
     private func show(faces: Bool) {
-        withAnimation(Design.spring) { choosingFace = faces }
+        move(.move) { choosingFace = faces }
     }
 
     // MARK: Settings
 
     private var settings: some View {
-        VStack(alignment: .leading, spacing: Design.section) {
+        VStack(alignment: .leading, spacing: Measure.gap) {
             Tabs(options: [(Typography.Mode.pages, "Pages"), (.scroll, "Scroll")], selection: $typography.mode, identifier: "appearance.mode")
             if !pdf {
                 papers
                 typeface
                 size
-                stepped("Line Spacing", Self.leadings, $typography.leading, "appearance.leading") { $0.formatted(.number.precision(.fractionLength(1...2))) }
+                stepped("Line spacing", Self.leadings, $typography.leading, "appearance.leading") { $0.formatted(.number.precision(.fractionLength(1...2))) }
                 stepped("Margins", Self.margins, $typography.margin, "appearance.margin") { "\(Int($0))" }
                 stepped("Width", Self.widths, $typography.width, "appearance.width") { $0.isFinite ? "\(Int($0 * 2))" : "Full" }
-                VStack(spacing: 0) {
+                Card {
                     if typography.mode == .pages, Self.spreads {
-                        switchRow("Two Pages", $typography.spread, "appearance.spread")
-                        Hairline()
+                        switchRow("Two pages", $typography.spread, "appearance.spread")
                     }
-                    switchRow("Justify Text", $typography.justify, "appearance.justify")
-                    Hairline()
+                    switchRow("Justify text", $typography.justify, "appearance.justify")
                     switchRow("Hyphenate", $typography.hyphens, "appearance.hyphens")
                 }
-                .panel(glass: false)
             }
         }
     }
 
     private func switchRow(_ title: String, _ on: Binding<Bool>, _ identifier: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer(minLength: 12)
-            Toggle(title, isOn: on)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                // The text's colour, but never white: a white track hides the switch's white knob.
-                .tint(scheme == .dark ? Color(white: 0.5) : .primary)
+        Row(title) {
+            Toggle(title, isOn: on).labelsHidden().toggleStyle(.switch).accessibilityIdentifier(identifier)
                 #if os(macOS)
                 .controlSize(.small)
                 #endif
-                .accessibilityIdentifier(identifier)
         }
-        .frame(minHeight: Design.row)
     }
 
     private var typeface: some View {
         Button { show(faces: true) } label: {
-            HStack {
-                Text("Typeface").foregroundStyle(.primary)
-                Spacer(minLength: 12)
-                Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(.primary.opacity(0.7))
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            Card {
+                Row("Typeface", wide: true) {
+                    HStack(spacing: Space.x8) {
+                        Text(typography.face.name).font(typography.face.font(size: 16)).foregroundStyle(Color.quiet)
+                        Image(systemName: "chevron.forward").type(.note).foregroundStyle(Color.faint)
+                    }
+                }
             }
-            .frame(minHeight: Design.row)
-            .padding(.horizontal, 14)
-            .background(.fill.quaternary, in: .rect(cornerRadius: Design.panel))
-            .contentShape(.rect(cornerRadius: Design.panel))
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressStyle(corner: Measure.card))
         .accessibilityIdentifier("appearance.typeface")
     }
 
@@ -538,7 +523,7 @@ struct AppearancePanel: View {
         Button(action: action) {
             Text("A").font(font).frame(width: 22, height: 28).contentShape(.rect)
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(PressStyle(corner: Corner.small))
         .buttonRepeatBehavior(.enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
@@ -550,20 +535,20 @@ struct AppearancePanel: View {
         HStack(spacing: 10) {
             ForEach(Paper.allCases) { paper in
                 let chosen = typography.paper == paper
-                Button { withAnimation(Design.spring) { typography.paper = paper } } label: {
+                Button { typography.paper = paper; Haptic.tick.play() } label: {
                     VStack(spacing: 6) {
                         swatch(paper)
                             .frame(height: 46)
                             .overlay {
-                                RoundedRectangle(cornerRadius: 10)
+                                RoundedRectangle(cornerRadius: Corner.small)
                                     .strokeBorder(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.separator), lineWidth: chosen ? 2 : 1)
                             }
                         Text(paper.name)
-                            .font(.caption2.weight(chosen ? .semibold : .regular))
-                            .foregroundStyle(chosen ? Color.primary : Color.primary.opacity(0.7))
+                            .type(.note)
+                            .foregroundStyle(chosen ? Color.ink : Color.quiet)
                     }
                 }
-                .buttonStyle(PressStyle())
+                .buttonStyle(PressStyle(corner: Corner.small))
                 .accessibilityIdentifier("paper.\(paper.rawValue)")
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
@@ -578,15 +563,15 @@ struct AppearancePanel: View {
                 letters(.white)
                 letters(.black)
             }
-            .clipShape(.rect(cornerRadius: 10))
+            .clipShape(.rect(cornerRadius: Corner.small))
         } else {
-            letters(paper.colors(dark: scheme == .dark)).clipShape(.rect(cornerRadius: 10))
+            letters(paper.colors(dark: scheme == .dark)).clipShape(.rect(cornerRadius: Corner.small))
         }
     }
 
     private func letters(_ colors: PaperColors) -> some View {
         colors.pageColor.overlay {
-            Text("Aa").font(.system(size: 15, weight: .medium, design: .serif)).foregroundStyle(colors.inkColor)
+            Text("Aa").font(.system(.subheadline, design: .serif)).foregroundStyle(colors.inkColor)
         }
     }
 
@@ -596,13 +581,13 @@ struct AppearancePanel: View {
         VStack(alignment: .leading, spacing: 14) {
             Button { show(faces: false) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "chevron.left").font(.body.weight(.semibold))
-                    Text("Typeface").font(.headline)
+                    Image(systemName: "chevron.left").type(.strong)
+                    Text("Typeface").type(.strong)
                 }
                 .frame(minHeight: Tabs<Int>.height)
                 .contentShape(.rect)
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressStyle(corner: Corner.small))
             .accessibilityLabel("Back")
             .accessibilityIdentifier("appearance.back")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -611,19 +596,19 @@ struct AppearancePanel: View {
                     Button { typography.face = face } label: {
                         VStack(spacing: 2) {
                             Text("Aa").font(face.font(size: 22)).frame(height: 30)
-                            Text(face.name).font(.caption2).lineLimit(1).minimumScaleFactor(0.8).frame(height: 14)
-                                .foregroundStyle(chosen ? Color.primary : Color.primary.opacity(0.7))
+                            Text(face.name).type(.note).lineLimit(1).minimumScaleFactor(0.8).frame(height: 14)
+                                .foregroundStyle(chosen ? Color.ink : Color.quiet)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 62)
-                        .background(.fill.quaternary, in: .rect(cornerRadius: 12))
+                        .background(Color.card, in: .rect(cornerRadius: Corner.small))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 12)
+                            RoundedRectangle(cornerRadius: Corner.small)
                                 .strokeBorder(chosen ? AnyShapeStyle(.primary) : AnyShapeStyle(.clear), lineWidth: 2)
                         }
-                        .contentShape(.rect(cornerRadius: 12))
+                        .contentShape(.rect(cornerRadius: Corner.small))
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(PressStyle(corner: Corner.small))
                     .accessibilityLabel(face.name)
                     .accessibilityIdentifier("face.\(face.rawValue)")
                     .accessibilityAddTraits(chosen ? .isSelected : [])

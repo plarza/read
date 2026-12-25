@@ -1,3 +1,4 @@
+import AzaUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,21 +16,16 @@ struct BookDetails: View {
         NavigationStack {
             if let book = model.library.book(id) {
                 ScrollView {
-                    VStack(spacing: Design.section) {
+                    VStack(spacing: Measure.gap) {
                         hero(book)
                         figures(book)
                         if !model.library.shelves.isEmpty { shelves(book) }
                         facts(book)
-                        Button("Remove from Library", role: .destructive) { confirmRemove = true }
-                            .font(.body.weight(.medium))
-                            .frame(maxWidth: .infinity, minHeight: Design.row)
-                            .panel()
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.red)
+                        Card { Button { confirmRemove = true } label: { Row("Remove from library", red: true) }.buttonStyle(PressStyle()) }
                             .accessibilityIdentifier("details.remove")
                     }
-                    .padding(.horizontal, Design.margin)
-                    .padding(.bottom, Design.margin)
+                    .padding(.horizontal, Measure.edge)
+                    .padding(.bottom, Measure.edge)
                 }
                 .quietTint()
                 .navigationTitle("")
@@ -52,7 +48,7 @@ struct BookDetails: View {
                     if let data = try? Data(contentsOf: url) { model.library.setCover(id, image: data) }
                 }
                 .confirmationDialog("Remove “\(book.title)”?", isPresented: $confirmRemove, titleVisibility: .visible) {
-                    Button("Remove from Library", role: .destructive) {
+                    Button("Remove from library", role: .destructive) {
                         model.library.remove(id)
                         dismiss()
                     }
@@ -78,13 +74,13 @@ struct BookDetails: View {
                     .overlay(alignment: .bottomTrailing) {
                         // Off the art, on the corner: the cover is what you tap.
                         Image(systemName: "pencil")
-                            .font(.system(size: 12, weight: .bold))
+                            .type(.note)
                             .frame(width: 30, height: 30)
                             .glassEffect(.regular, in: .circle)
                             .offset(x: 10, y: 10)
                     }
             }
-            .buttonStyle(PressStyle())
+            .buttonStyle(PressStyle(corner: Corner.small))
             .accessibilityLabel("Change cover")
             .accessibilityIdentifier("details.cover")
             VStack(spacing: 4) {
@@ -93,8 +89,8 @@ struct BookDetails: View {
                     .lineLimit(1...4)
                     .accessibilityIdentifier("details.title")
                 TextField("Author", text: $author)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .type(.detail)
+                    .foregroundStyle(Color.quiet)
                     .accessibilityIdentifier("details.author")
             }
             .multilineTextAlignment(.center)
@@ -113,62 +109,41 @@ struct BookDetails: View {
             figure("Bookmarks", book.bookmarks.count.formatted())
         }
         .padding(.vertical, 12)
-        .panel(padding: 0)
+        .background(Color.card, in: .rect(cornerRadius: Measure.card))
     }
 
     private func figure(_ label: String, _ value: String) -> some View {
         VStack(spacing: 2) {
             Text(value).font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).type(.note).foregroundStyle(Color.quiet)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 
     private func shelves(_ book: Book) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Shelves").padding(.leading, 4)
-            VStack(spacing: 0) {
-                ForEach(Array(model.library.shelves.enumerated()), id: \.element.id) { k, shelf in
-                    if k > 0 { Hairline() }
-                    Toggle(shelf.name, isOn: Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(id, on: shelf.id, $0) }))
-                        .toggleStyle(.switch)
-                        .frame(minHeight: Design.row)
+        Block("Shelves") {
+            Card {
+                ForEach(model.library.shelves) { shelf in
+                    toggle(shelf.name, Binding(get: { book.on(shelf: shelf.id) }, set: { model.library.put(id, on: shelf.id, $0) }))
                 }
             }
-            .panel()
         }
     }
 
     /// Finished, and what the file is.
     private func facts(_ book: Book) -> some View {
-        VStack(spacing: 0) {
-            Toggle("Finished", isOn: Binding(get: { book.finished }, set: { on in model.library.update(id) { $0.finished = on } }))
-                .toggleStyle(.switch)
-                .frame(minHeight: Design.row)
-                .accessibilityIdentifier("details.finished")
-            Hairline()
+        Card {
+            toggle("Finished", Binding(get: { book.finished }, set: { on in model.library.update(id) { $0.finished = on } })).accessibilityIdentifier("details.finished")
             fact("Format", book.format == .epub ? "EPUB" : "PDF")
-            Hairline()
             fact("Size", Int64(book.size).formatted(.byteCount(style: .file)))
-            Hairline()
             fact("Added", book.added.formatted(date: .abbreviated, time: .omitted))
-            if book.started {
-                Hairline()
-                fact("Last Read", book.lastRead.formatted(.relative(presentation: .named)))
-            }
+            if book.started { fact("Last read", book.lastRead.formatted(.relative(presentation: .named))) }
         }
-        .panel()
     }
 
-    private func fact(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            Text(value).foregroundStyle(.secondary).monospacedDigit()
-        }
-        .frame(minHeight: Design.row)
-    }
+    private func toggle(_ name: String, _ on: Binding<Bool>) -> some View { Row(name) { Toggle(name, isOn: on).labelsHidden().toggleStyle(.switch) } }
+    private func fact(_ label: String, _ value: String) -> some View { Row(label, wide: true) { Text(value).type(.detail).foregroundStyle(Color.quiet).monospacedDigit() } }
 
     private func save() {
         let newTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -5,23 +5,24 @@ import ReadCore
 /// Text set by Read's own engine, drawn and selectable: a page (its columns), or a whole chapter as one tall
 /// column for a scroll. A click selects nothing and goes to the page; a drag, double-click (a word) or
 /// triple-click (a paragraph) selects; ⌘C copies; Look Up is in the menu a right-click brings.
-final class Surface: NSView {
-    private(set) var sheet: Sheet?
+final class Surface: NSView, PageSurface {
+    var slot = 0
+    var shown: (marks: [Mark], look: Look) { (marks, look) }
+    private(set) var sheet: (any Leaf)?
     /// Highlights and the search result, drawn under the text.
     private(set) var marks: [Mark] = []
     private(set) var look = Look()
     var range: NSRange { sheet.map { NSRange($0.range) } ?? NSRange(location: 0, length: 0) }
-    var chapter: Chapter? { sheet?.chapter }
 
-    func show(_ sheet: Sheet?, marks: [Mark], look: Look) {
-        if let sheet, let held = self.sheet, held == sheet, marks == self.marks, look == self.look { return }
+    func show(_ sheet: (any Leaf)?, marks: [Mark], look: Look, now: Bool) {
+        if let sheet, let held = self.sheet, held.key == sheet.key, marks == self.marks, look == self.look { return }
         (self.sheet, self.marks, self.look) = (sheet, marks, look)
         needsDisplay = true
     }
 
     /// What it draws changed.
     func changed() { needsDisplay = true }
-    var selectionColor = NSColor(red: 0, green: 0.48, blue: 1, alpha: 0.24)
+    var selectionColor = NSColor.selectedTextBackgroundColor
     var selectionChanged: (NSRange?, CGRect) -> Void = { _, _ in }
     /// A click that selected nothing: where, the character under it if it's on one, and whether a selection was
     /// put away by it.
@@ -76,8 +77,7 @@ final class Surface: NSView {
 
     /// The word or paragraph around a character.
     private func unit(at index: Int, paragraph: Bool) -> NSRange {
-        guard let chapter else { return NSRange(location: index, length: 0) }
-        let s = chapter.string
+        guard let s = sheet?.words, s.length > 0 else { return NSRange(location: index, length: 0) }
         if paragraph { return s.paragraphRange(for: NSRange(location: index, length: 0)) }
         var found = NSRange(location: index, length: 0)
         let window = NSRange(location: max(0, index - 64), length: min(s.length, index + 64) - max(0, index - 64))
@@ -115,7 +115,7 @@ final class Surface: NSView {
         guard !dragged else { return }
         select(nil)
         let hit = character(at: point)
-        if let hit, hit.on, let url = chapter?.link(at: hit.index) {
+        if let url = sheet?.link(at: point) {
             followed(url)
             return
         }
@@ -123,9 +123,9 @@ final class Surface: NSView {
     }
 
     @objc func copy(_ sender: Any?) {
-        guard let selection, let chapter else { return }
+        guard let selection, let sheet else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(chapter.string.substring(with: selection).replacing("\u{FFFC}", with: ""), forType: .string)
+        NSPasteboard.general.setString(sheet.words.substring(with: selection).replacing("\u{FFFC}", with: ""), forType: .string)
     }
 
     @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -136,9 +136,9 @@ final class Surface: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let point = convert(event.locationInWindow, from: nil)
         if selection == nil, let hit = character(at: point), hit.on { select(unit(at: hit.index, paragraph: false)) }
-        guard let selection, let chapter else { return nil }
+        guard let selection, let sheet else { return nil }
         let menu = NSMenu()
-        let words = chapter.string.substring(with: selection)
+        let words = sheet.words.substring(with: selection)
         let short = words.count > 24 ? String(words.prefix(24)) + "…" : words
         menu.addItem(withTitle: "Look Up “\(short)”", action: #selector(lookUp(_:)), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -147,8 +147,8 @@ final class Surface: NSView {
     }
 
     @objc private func lookUp(_ sender: Any?) {
-        guard let selection, let chapter, let first = sheet?.rects(for: Range(selection)!).first else { return }
-        showDefinition(for: NSAttributedString(string: chapter.string.substring(with: selection), attributes: [.font: NSFont.systemFont(ofSize: look.size)]), at: CGPoint(x: first.minX, y: first.maxY))
+        guard let selection, let sheet, let first = sheet.rects(for: Range(selection)!).first else { return }
+        showDefinition(for: NSAttributedString(string: sheet.words.substring(with: selection), attributes: [.font: NSFont.systemFont(ofSize: look.size)]), at: CGPoint(x: first.minX, y: first.maxY)) // aza: the words themselves, lifted off the page
     }
 
     override func keyDown(with event: NSEvent) {
@@ -167,7 +167,7 @@ final class Surface: NSView {
         guard let sheet else { return }
         addCursorRect(bounds, cursor: .iBeam)
         // A whole chapter's links would all have to be laid out: in a scroll the finger is left out.
-        if !sheet.tall { for link in sheet.chapter.links(in: sheet.range) { for rect in sheet.rects(for: link.range) { addCursorRect(rect, cursor: .pointingHand) } } }
+        if !sheet.tall { for link in sheet.links { addCursorRect(link.frame, cursor: .pointingHand) } }
     }
 
     // MARK: Accessibility
@@ -196,8 +196,8 @@ final class Surface: NSView {
     }
 
     override func accessibilityValue() -> Any? {
-        guard let chapter, range.length > 0 else { return "" }
-        return chapter.string.substring(with: NSIntersectionRange(range, NSRange(location: 0, length: chapter.length))).replacing("\u{FFFC}", with: " ")
+        guard let sheet, range.length > 0 else { return "" }
+        return sheet.words.substring(with: NSIntersectionRange(range, NSRange(location: 0, length: sheet.words.length))).replacing("\u{FFFC}", with: " ")
     }
 }
 #endif

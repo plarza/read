@@ -1,14 +1,12 @@
+import CoreGraphics
+import Foundation
 import Observation
 import PDFKit
+import ReadCore
 import SwiftUI
-#if os(macOS)
-private typealias PlatformColor = NSColor
-#else
-private typealias PlatformColor = UIColor
-#endif
 
-/// A PDF open for reading, in PDFKit. Its pages are the book's own, so the typeface and paper settings don't
-/// apply; the place, highlights, bookmarks and search work as they do in an EPUB.
+/// A PDF open for reading. Its pages are the book's own, so the typeface and paper settings don't apply; everything else is as
+/// in an EPUB, in the same views. PDFKit reads the file and draws a page; where the words are on it is ours (`PDFLeaf`).
 @Observable
 final class PDFReader {
     struct Line: Identifiable, Equatable {
@@ -23,22 +21,33 @@ final class PDFReader {
         var rect: CGRect
     }
 
+    /// Words selected on a page.
+    struct Selection: Equatable {
+        var page: Int
+        var range: Range<Int>
+        var text: String
+        var rect: CGRect
+    }
+
     let id: String
-    let document: PDFDocument
+    @ObservationIgnored private let file: PDFFile
     let contents: [Line]
+    let pageCount: Int
     private(set) var pageIndex = 0
-    var pageCount: Int { document.pageCount }
-    private(set) var hasSelection = false
+    private(set) var selection: Selection?
+    var hasSelection: Bool { selection != nil }
     var tapped: Tapped?
     @ObservationIgnored var tap: (Double) -> Void = { _ in }
-
+    @ObservationIgnored var openOutside: (URL) -> Void = { _ in }
+    @ObservationIgnored weak var host: PageHost?
+    @ObservationIgnored private(set) var paging: Bool
+    /// In a scroll, how far down the page the top of the screen is, of its height.
+    @ObservationIgnored private var down: CGFloat = 0
+    @ObservationIgnored private var size: CGSize?
     @ObservationIgnored private let library: Library
-    @ObservationIgnored private(set) weak var view: PDFView?
-    @ObservationIgnored private var marks: [String: [PDFAnnotation]] = [:]
-    @ObservationIgnored private var observers: [NSObjectProtocol] = []
-    @ObservationIgnored private var found: PDFSelection?
-    /// A search result asked for before the view existed.
-    @ObservationIgnored private var pending: (SearchHit, SearchQuery)?
+    @ObservationIgnored private var found: (page: Int, range: Range<Int>)?
+    /// Each highlight's page and characters, until they change.
+    @ObservationIgnored private var marked: [Int: [(id: String, range: Range<Int>, tint: Tint)]]?
 
     enum Failure: LocalizedError {
         case unreadable, locked
@@ -51,12 +60,14 @@ final class PDFReader {
         }
     }
 
-    init(book: Book, file: URL, library: Library) throws {
+    init(book: Book, file: URL, library: Library, paging: Bool) throws {
         guard let document = PDFDocument(url: file), document.pageCount > 0 else { throw Failure.unreadable }
         if document.isLocked { throw Failure.locked }
         id = book.id
-        self.document = document
+        self.file = PDFFile(document, file)
+        pageCount = document.pageCount
         self.library = library
+        self.paging = paging
         var lines: [Line] = []
         func walk(_ outline: PDFOutline, level: Int) {
             for i in 0..<outline.numberOfChildren {
@@ -74,61 +85,12 @@ final class PDFReader {
         library.reader = self
     }
 
-    isolated deinit {
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
-    }
-
     var progress: Double { pageCount > 1 ? Double(pageIndex) / Double(pageCount - 1) : 1 }
     var bookmarksHere: [String] {
         library.book(id)?.bookmarks.filter { Self.page(of: $0.anchor) == pageIndex }.map(\.id) ?? []
     }
 
     var chapterTitle: String? { contents.last { $0.page <= pageIndex }?.title }
-
-    // MARK: The view
-
-    /// Takes the PDFKit view once it exists: shows the place, draws the highlights, and listens for page turns.
-    func attach(_ view: PDFView) {
-        guard self.view !== view else { return }
-        self.view = view
-        view.document = document
-        if let page = document.page(at: pageIndex) { view.go(to: page) }
-        for highlight in library.book(id)?.highlights ?? [] { draw(highlight) }
-        if let (hit, query) = pending {
-            pending = nil
-            go(to: hit, query: query)
-        }
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: .PDFViewPageChanged, object: view, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.moved() }
-        })
-        observers.append(center.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let view = self.view else { return }
-                self.hasSelection = !(view.currentSelection?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if self.hasSelection { self.tapped = nil }
-            }
-        })
-        observers.append(center.addObserver(forName: .PDFViewAnnotationHit, object: view, queue: .main) { [weak self] note in
-            // Delivered on the main queue, which is where the annotation is used.
-            nonisolated(unsafe) let annotation = note.userInfo?["PDFAnnotationHit"] as? PDFAnnotation
-            MainActor.assumeIsolated {
-                guard let self, let view = self.view, let annotation, let page = annotation.page,
-                      let hit = self.marks.first(where: { $0.value.contains(annotation) }) else { return }
-                self.tapped = Tapped(id: hit.key, rect: view.convert(annotation.bounds, from: page))
-            }
-        })
-    }
-
-    private func moved() {
-        guard let view, let page = view.currentPage else { return }
-        let index = document.index(for: page)
-        if EPUBReader.traces { Log.note("pdf: on page \(index), was \(pageIndex)") }
-        // Opening a PDF never read isn't reading it: only moving off its page keeps a place.
-        guard index != pageIndex else { return }
-        pageIndex = index
-        if !scrubbing { keep() }
-    }
 
     private func keep() {
         let place = Place(anchor: "page:\(pageIndex)", progress: progress, chapter: chapterTitle)
@@ -143,13 +105,12 @@ final class PDFReader {
 
     func scrub(to progress: Double) {
         scrubbing = true
-        guard let view, let page = document.page(at: index(of: progress)), view.currentPage != page else { return }
-        view.go(to: page)
+        go(progress: progress)
     }
 
     func endScrub(at progress: Double) {
-        scrubbing = false
         go(progress: progress)
+        scrubbing = false
         keep()
     }
 
@@ -162,89 +123,60 @@ final class PDFReader {
     // MARK: Going places
 
     func turn(_ direction: Int) {
-        guard let view else { return }
-        if direction > 0, view.canGoToNextPage { view.goToNextPage(nil) }
-        if direction < 0, view.canGoToPreviousPage { view.goToPreviousPage(nil) }
+        if !paging { host?.scroll(direction); return }
+        guard let next = leaf(direction) else { return }
+        land(next)
+        host?.show(.over(direction))
+        keep()
     }
 
     func go(page index: Int) {
-        let index = min(max(0, index), pageCount - 1)
-        // Before the view exists (a search result opening the book), it starts there instead.
-        guard let view else { pageIndex = index; return }
-        guard let page = document.page(at: index) else { return }
-        view.go(to: page)
-        settle(on: page)
+        let index = min(max(0, index), pageCount - 1), direction = index < pageIndex ? -1 : 1
+        let moves = index != pageIndex
+        if tapped != nil { tapped = nil }
+        if selection != nil { clearSelection() }
+        if moves { pageIndex = index }
+        down = 0
+        guard size != nil else { return }
+        host?.show(scrubbing || !moves ? .still : .over(direction))
+        if moves, !scrubbing { keep() }
     }
 
-    /// A jump made while a panel closes can be undone by the layout that follows; once that's over, it's made
-    /// again if the view isn't on the page.
-    private func settle(on page: PDFPage, selection: PDFSelection? = nil) {
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            guard let view, view.currentPage != page else { return }
-            if let selection { view.go(to: selection) } else { view.go(to: page) }
-        }
-    }
+    func go(progress: Double) { go(page: index(of: progress)) }
 
-    func go(progress: Double) {
-        go(page: index(of: progress))
-    }
-
-    func go(anchor: String) {
-        guard let page = Self.page(of: anchor) else { return }
-        go(page: page)
-    }
+    func go(anchor: String) { if let page = Self.page(of: anchor) { go(page: page) } }
 
     /// Shows a search result: its page, with the match lit.
     func go(to hit: SearchHit, query: SearchQuery) {
-        if EPUBReader.traces { Log.note("pdf: go to hit on page \(hit.part), view \(view != nil)") }
-        guard view != nil else {
-            pending = (hit, query)
-            return go(page: hit.part)
-        }
-        guard let page = document.page(at: hit.part), let view else { return go(page: hit.part) }
-        let text = (page.string ?? "") as NSString
+        let text = file.words(hit.part).string
         let regex = try? NSRegularExpression(pattern: query.pattern.replacing("[^\\p{L}\\p{N}]+", with: "[^\\p{L}\\p{N}]*\\s*[^\\p{L}\\p{N}]*"), options: [.caseInsensitive])
         let matches = regex?.matches(in: text as String, range: NSRange(location: 0, length: text.length)) ?? []
-        clearFound()
-        guard !matches.isEmpty, let selection = page.selection(for: matches[min(hit.ordinal, matches.count - 1)].range) else {
-            return go(page: hit.part)
-        }
-        selection.color = PlatformColor.systemYellow.withAlphaComponent(0.5)
-        found = selection
-        view.highlightedSelections = [selection]
-        view.go(to: selection)
-        settle(on: page, selection: selection)
+        found = matches.isEmpty ? nil : (hit.part, Range(matches[min(hit.ordinal, matches.count - 1)].range)!)
+        go(page: hit.part)
+        host?.redraw()
     }
 
     func clearFound() {
         guard found != nil else { return }
         found = nil
-        view?.highlightedSelections = nil
+        host?.redraw()
+    }
+
+    /// Pages, or a scroll.
+    func set(paging: Bool) {
+        guard paging != self.paging else { return }
+        self.paging = paging
+        host?.show(.still)
     }
 
     // MARK: Highlights and bookmarks
 
     func highlight(_ tint: Tint) {
-        guard let view, let selection = view.currentSelection else { return }
-        var made: [Highlight] = []
-        for page in selection.pages {
-            let index = document.index(for: page)
-            for i in 0..<selection.numberOfTextRanges(on: page) {
-                let range = selection.range(at: i, on: page)
-                guard range.length > 0, let part = page.selection(for: range) else { continue }
-                let text = (part.string ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-                guard !text.isEmpty else { continue }
-                let at = pageCount > 1 ? Double(index) / Double(pageCount - 1) : 0
-                made.append(Highlight(anchor: "page:\(index):\(range.location)-\(range.location + range.length)",
-                                      text: text, tint: tint, progress: at))
-            }
-        }
-        guard !made.isEmpty else { return }
-        library.update(id) { $0.highlights.append(contentsOf: made) }
-        made.forEach(draw)
-        view.clearSelection()
-        hasSelection = false
+        guard let selection else { return }
+        let at = pageCount > 1 ? Double(selection.page) / Double(pageCount - 1) : 0
+        library.update(id) { $0.highlights.append(Highlight(anchor: "page:\(selection.page):\(selection.range.lowerBound)-\(selection.range.upperBound)", text: selection.text, tint: tint, progress: at)) }
+        clearSelection()
+        redraw()
     }
 
     func recolor(_ highlight: String, _ tint: Tint) {
@@ -267,7 +199,7 @@ final class PDFReader {
         if !here.isEmpty {
             library.update(id) { $0.bookmarks.removeAll { here.contains($0.id) } }
         } else {
-            let words = (document.page(at: pageIndex)?.string ?? "").split(whereSeparator: \.isWhitespace).prefix(24).joined(separator: " ")
+            let words = (file.words(pageIndex).string as String).split(whereSeparator: \.isWhitespace).prefix(24).joined(separator: " ")
             let mark = Bookmark(anchor: "page:\(pageIndex)", text: String(words.prefix(120)),
                                 progress: progress)
             library.update(id) { $0.bookmarks.append(mark) }
@@ -276,28 +208,13 @@ final class PDFReader {
 
     /// Draws every highlight again, after a change here or from another device.
     func redraw() {
-        for annotations in marks.values { for annotation in annotations { annotation.page?.removeAnnotation(annotation) } }
-        marks = [:]
-        for highlight in library.book(id)?.highlights ?? [] { draw(highlight) }
+        marked = nil
+        host?.redraw()
     }
 
     func clearSelection() {
-        view?.clearSelection()
-        hasSelection = false
-    }
-
-    private func draw(_ highlight: Highlight) {
-        guard let match = highlight.anchor.firstMatch(of: /^page:(\d+):(\d+)-(\d+)$/), let index = Int(match.1),
-              let start = Int(match.2), let end = Int(match.3), end > start, let page = document.page(at: index),
-              let selection = page.selection(for: NSRange(location: start, length: end - start)) else { return }
-        var annotations: [PDFAnnotation] = []
-        for line in selection.selectionsByLine() {
-            let annotation = PDFAnnotation(bounds: line.bounds(for: page), forType: .highlight, withProperties: nil)
-            annotation.color = PlatformColor(highlight.tint.color).withAlphaComponent(0.45)
-            page.addAnnotation(annotation)
-            annotations.append(annotation)
-        }
-        marks[highlight.id] = annotations
+        if selection != nil { selection = nil }
+        host?.clearSelection()
     }
 
     /// `page:12` and `page:12:340-410` are both on page 12.
@@ -307,101 +224,87 @@ final class PDFReader {
     }
 }
 
-/// PDFKit's view, set up for reading: a page at a time, or one scroll.
-struct PDFPages {
-    let reader: PDFReader
-    let mode: Typography.Mode
-    let background: Color
+extension PDFReader: Paged {
+    var backwards: Bool { false }
+    var look: Look { Look() }
+    var dark: Bool { false }
+    var zooms: Bool { true }
+    var gap: CGFloat { 16 }
+    var marking: Bool { selection != nil || tapped != nil }
 
-    @MainActor
-    final class Coordinator: NSObject {
-        let reader: PDFReader
-        /// What the view was last set up with: setting it up again only when this changes keeps it on its page.
-        var shape: String?
-        init(reader: PDFReader) { self.reader = reader }
+    private func leaf(at page: Int) -> PDFLeaf? {
+        guard let size, page >= 0, page < pageCount else { return nil }
+        return PDFLeaf(file, page, in: size, tall: !paging)
+    }
+    func leaf(_ steps: Int) -> (any Leaf)? { leaf(at: pageIndex + steps) }
 
-        #if os(macOS)
-        @objc func clicked(_ gesture: NSClickGestureRecognizer) {
-            guard let view = gesture.view else { return }
-            tapped(at: gesture.location(in: view).x / max(1, view.bounds.width))
+    func land(_ leaf: any Leaf) {
+        if tapped != nil { tapped = nil }
+        if selection != nil { clearSelection() }
+        if leaf.number != pageIndex { pageIndex = leaf.number }
+    }
+
+    func opening() -> (leaf: any Leaf, y: CGFloat)? { leaf(at: pageIndex).map { ($0, found?.page == pageIndex ? max(0, $0.y(of: found!.range.lowerBound) - 128) : down * $0.height) } }
+    func beside(_ leaf: any Leaf, _ direction: Int) -> (any Leaf)? { self.leaf(at: leaf.number + direction) }
+
+    func scrolled(_ leaf: any Leaf, y: CGFloat, screen: CGFloat, end: Bool, moved: Bool) {
+        guard moved else { return }
+        down = max(0, y) / max(1, leaf.height)
+        if marking { putAway() }
+        let page = end ? pageCount - 1 : leaf.number
+        if page != pageIndex { pageIndex = page }
+    }
+
+    func rested() { if !scrubbing, Self.page(of: library.book(id)?.place?.anchor) ?? 0 != pageIndex { keep() } }
+
+    func resize(_ size: CGSize) {
+        guard size.width > 20, size.height > 20, size != self.size else { return }
+        self.size = size
+        host?.show(.still)
+    }
+
+    func marks(on leaf: any Leaf) -> [Mark] {
+        if marked == nil {
+            var all: [Int: [(id: String, range: Range<Int>, tint: Tint)]] = [:]
+            for h in library.book(id)?.highlights ?? [] {
+                guard let m = h.anchor.firstMatch(of: /^page:(\d+):(\d+)-(\d+)$/), let page = Int(m.1), let a = Int(m.2), let b = Int(m.3), b > a else { continue }
+                all[page, default: []].append((h.id, a..<b, h.tint))
+            }
+            marked = all
         }
-        #else
-        @objc func touched(_ gesture: UITapGestureRecognizer) {
-            guard let view = gesture.view else { return }
-            tapped(at: gesture.location(in: view).x / max(1, view.bounds.width))
-        }
-        #endif
-
-        private func tapped(at x: Double) {
-            if reader.tapped != nil { reader.tapped = nil; return }
-            if reader.hasSelection { reader.clearSelection(); return }
-            reader.clearFound()
-            reader.tap(x)
-        }
+        var out = (marked![leaf.number] ?? []).map { Mark(range: $0.range, color: EPUBReader.color($0.tint, dark: false), id: $0.id) }
+        if let found, found.page == leaf.number { out.append(Mark(range: found.range, color: CGColor(srgbRed: 1, green: 0.84, blue: 0.04, alpha: 0.5))) }
+        return out
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(reader: reader) }
-
-    /// Sets the view up for pages or a scroll, keeping it on the page it shows. Nothing happens unless that, or
-    /// the paper, changed: SwiftUI asks again on every redraw of the reader around it.
-    @MainActor
-    private func update(_ view: PDFView, _ coordinator: Coordinator) {
-        let shape = "\(mode) \(background)"
-        guard coordinator.shape != shape else { return }
-        let first = coordinator.shape == nil
-        coordinator.shape = shape
-        let page = view.currentPage
-        configure(view)
-        if !first, let page { view.go(to: page) }
+    func selected(_ range: NSRange?, on leaf: (any Leaf)?, rect: CGRect) {
+        guard let range = range.flatMap({ Range($0) }), !range.isEmpty, let leaf else { if selection != nil { selection = nil }; return }
+        let text = leaf.words.substring(with: NSRange(range)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !text.isEmpty else { if selection != nil { selection = nil }; return }
+        selection = Selection(page: leaf.number, range: range, text: text, rect: rect)
+        tapped = nil
     }
 
-    @MainActor
-    private func configure(_ view: PDFView) {
-        view.autoScales = true
-        view.displaysPageBreaks = mode == .scroll
-        view.displayMode = mode == .scroll ? .singlePageContinuous : .singlePage
-        view.displayDirection = mode == .scroll ? .vertical : .horizontal
-        view.backgroundColor = PlatformColor(background)
-        #if os(iOS)
-        view.usePageViewController(mode == .pages)
-        #endif
+    func putAway() {
+        tapped = nil
+        clearSelection()
+    }
+
+    func tappedMark(_ id: String, rect: CGRect) {
+        tapped = Tapped(id: id, rect: rect)
+        selection = nil
+    }
+
+    func tappedPage(_ x: Double) {
+        if marking { return putAway() }
+        clearFound()
+        tap(x)
+    }
+
+    func follow(_ url: URL) {
+        if url.scheme == "read-book" { if url.host() == "page", let page = Int(url.lastPathComponent) { go(page: page) } } else { openOutside(url) }
     }
 }
-
-#if os(macOS)
-extension PDFPages: NSViewRepresentable {
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
-        update(view, context.coordinator)
-        reader.attach(view)
-        let click = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.clicked))
-        click.delaysPrimaryMouseButtonEvents = false
-        view.addGestureRecognizer(click)
-        return view
-    }
-
-    func updateNSView(_ view: PDFView, context: Context) { update(view, context.coordinator) }
-}
-#else
-extension PDFPages: UIViewRepresentable {
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        update(view, context.coordinator)
-        reader.attach(view)
-        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.touched))
-        tap.cancelsTouchesInView = false
-        tap.delegate = context.coordinator
-        view.addGestureRecognizer(tap)
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) { update(view, context.coordinator) }
-}
-
-extension PDFPages.Coordinator: UIGestureRecognizerDelegate {
-    nonisolated func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-}
-#endif
 
 extension PDFReader: PlaceFollower {
     /// Another device read on (or back): the page goes there, unless the slider is in hand.

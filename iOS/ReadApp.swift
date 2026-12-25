@@ -39,7 +39,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         ZStack {
-            // Opened at the page it was left at, Read makes its library only once it's asked for.
+            // Opened at the page it was left at, Read makes its library behind it a moment later: it's there when the book is closed.
             if browsed || model.reading == nil {
                 NavigationStack {
                     LibraryView(filter: $model.filter, query: $model.query)
@@ -51,8 +51,7 @@ struct RootView: View {
                             }
                             ToolbarSpacer(.fixed, placement: .topBarTrailing)
                             ToolbarItem(placement: .topBarTrailing) {
-                                ProfileButton(size: 36) { model.showProfile = true }
-                                    .environment(\.accent, .primary)
+                                ProfileButton { model.showSettings = true }
                             }
                             .sharedBackgroundVisibility(.hidden)
                         }
@@ -60,23 +59,27 @@ struct RootView: View {
                         .overlay(alignment: .bottom) {
                             if !model.searching {
                                 VStack(spacing: 0) {
-                                    LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground)], startPoint: .top, endPoint: .bottom).frame(height: 32)
-                                    Color(.systemBackground).frame(height: 1).background(Color(.systemBackground), ignoresSafeAreaEdges: .bottom)
+                                    LinearGradient(colors: [Color.ground.opacity(0), Color.ground], startPoint: .top, endPoint: .bottom).frame(height: 32)
+                                    Color.ground.frame(height: 1).background(Color.ground, ignoresSafeAreaEdges: .bottom)
                                 }
                                 .allowsHitTesting(false)
                             }
                         }
                         .searchable(text: $model.query, isPresented: $model.searching, prompt: "Titles, authors and words inside")
                 }
-                .opacity(model.reading == nil ? 1 : 0)
-                .accessibilityHidden(model.reading != nil)
+                .modifier(Behind())
                 .onAppear { browsed = true }
             }
             // Over the library, not presented by it: a book opened at launch is there from the first frame.
-            if let id = model.reading { ReaderScreen(id: id).id(id).environment(model) }
+            if let id = model.reading { Opened(id: id).id(id).environment(model) }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(512))
+            browsed = true
         }
         .quietTint()
-        .sheet(isPresented: $model.showProfile) { ProfileView().environment(model) }
+        .modifier(Prepares())
+        .settings($model.showSettings) { ReadSettings().environment(model) }
         .fileImporter(isPresented: $model.showImporter, allowedContentTypes: AppModel.types, allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { model.add(urls) }
         }

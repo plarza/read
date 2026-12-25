@@ -37,7 +37,7 @@ final class ReadUITests: XCTestCase {
     func testABookIsFinishedShelvedRenamedAndRemoved() {
         let spare = wait(book("The Spare Room"))
         spare.press(forDuration: 0.8)
-        wait(app.buttons["Mark as Finished"]).tap()
+        wait(app.buttons["Mark as finished"]).tap()
         wait(app.buttons["filter.Finished"]).tap()
         wait(book("The Spare Room"))
         XCTAssertFalse(book("Harbour Notes").exists)
@@ -47,7 +47,7 @@ final class ReadUITests: XCTestCase {
         // A shelf, made from the book's menu, with the book on it.
         wait(book("The Spare Room")).press(forDuration: 0.8)
         wait(app.buttons["Shelves"]).tap()
-        wait(app.buttons["New Shelf…"]).tap()
+        wait(app.buttons["New shelf…"]).tap()
         let name = wait(app.alerts.firstMatch).textFields.firstMatch
         wait(name).typeText("Upstairs")
         app.alerts.firstMatch.buttons["Save"].firstMatch.tap()
@@ -68,8 +68,8 @@ final class ReadUITests: XCTestCase {
 
         // Removed, it's gone.
         book("Attic").press(forDuration: 0.8)
-        wait(app.buttons["Remove from Library"]).tap()
-        wait(app.buttons["Remove from Library"]).tap()
+        wait(app.buttons["Remove from library"]).tap()
+        wait(app.buttons["Remove from library"]).tap()
         XCTAssertTrue(poll { !self.book("Attic").exists }, "the book is still in the library")
         wait(book("Harbour Notes"))
     }
@@ -120,7 +120,7 @@ final class ReadUITests: XCTestCase {
         let first = chapter()
         at(0.6).tap()
         XCTAssertTrue(poll { chapter() != first && page() == 1 }, "the tap went to \(value())")
-        XCTAssertTrue(app.buttons["Back to Your Page"].waitForExistence(timeout: 3), "no way back")
+        XCTAssertTrue(app.buttons["Back to your page"].waitForExistence(timeout: 3), "no way back")
 
         // On the bar, a short drag is a page or two, in the same chapter.
         let there = chapter(), percent = self.percent
@@ -245,7 +245,7 @@ final class ReadUITests: XCTestCase {
         controls()
         app.buttons["reader.contents"].tap()
         wait(app.buttons["contents.tabs.Highlights"]).tap()
-        wait(app.staticTexts["No Highlights"])
+        wait(app.staticTexts["No highlights"])
     }
 
     func testABookmarkMarksThePageAndIsListed() {
@@ -371,11 +371,12 @@ final class ReadUITests: XCTestCase {
 
     // MARK: The account
 
-    func testTheProfileSaysNotSignedIn() {
+    func testTheSettingsSayWhatTheLibraryHoldsAndGoAway() {
         wait(app.buttons["profile"]).tap()
-        wait(app.staticTexts["Not signed in"])
-        XCTAssertFalse(app.staticTexts.matching(identifier: "profile.note").firstMatch.exists, "a note under Not signed in")
-        app.buttons["profile.close"].tap()
+        wait(app.buttons["settings.close"])
+        XCTAssertTrue(app.staticTexts["Books"].exists && app.staticTexts["On this device"].exists && app.staticTexts["Sign in to sync"].exists)
+        app.buttons["settings.close"].tap()
+        XCTAssertTrue(poll { !self.app.buttons["settings.close"].exists })
     }
 
     func testTheTextSitsInTheMiddleOfThePageWhateverTheBookSaysItsMarginsAre() {

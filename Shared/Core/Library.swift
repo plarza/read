@@ -28,6 +28,8 @@ nonisolated struct Storage: Sendable {
 
     func file(_ hash: String) -> URL { library.appending(path: "files").appending(path: hash) }
     func has(_ hash: String) -> Bool { FileManager.default.fileExists(atPath: file(hash).path) }
+    /// A file that's here, wherever: one the app before this one kept may not have been brought over yet.
+    func found(_ hash: String) -> URL? { [file(hash), old.appending(path: "files").appending(path: hash)].first { FileManager.default.fileExists(atPath: $0.path) } }
 }
 
 /// A book open for reading, which goes where another device read to.
@@ -50,8 +52,6 @@ final class Library {
     private(set) var indexing = 0
     /// Books whose device hasn't sent them yet.
     private(set) var waiting = 0
-    /// What the app before this one kept is still being read in.
-    private(set) var importing = false
     /// The library couldn't be opened, or a change couldn't be kept.
     private(set) var problem: String?
 
@@ -97,9 +97,18 @@ final class Library {
             // A phone with its hands full: the library shows as soon as it's there.
             Task { take(first: await first.late()) }
         }
-        let old = storage.old
-        importing = records.isEmpty && FileManager.default.fileExists(atPath: old.appending(path: "records").path)
+        if records.isEmpty, FileManager.default.fileExists(atPath: storage.old.appending(path: "records").path) {
+            // The first start of this version: what the last one kept is shown as it lies, and what's changed in it meanwhile is
+            // written once the store has it.
+            let old = OldLibrary.read(storage.old)
+            records = Dictionary(old.books.map { ($0.id, $0) }) { a, _ in a }
+            shelves = Self.sorted(old.shelves)
+            let taking = Task { await self.takeOver() }
+            (moving, writing) = (taking, taking)
+        }
     }
+
+    @ObservationIgnored private var moving: Task<Void, Never>?
 
     private func take(first found: (device: String, tables: Records.Tables, live: Live?)) {
         (device, tables) = (found.device, found.tables)
@@ -110,7 +119,10 @@ final class Library {
 
     /// Takes in what the app before this one kept. Before the account is connected; again and again until all of it is over.
     func bringOver() async {
-        defer { importing = false }
+        if let moving { await moving.value } else { await takeOver() }
+    }
+
+    private func takeOver() async {
         do {
             _ = try await data.importOld(folder: storage.old.path)
             if try await data.bringFiles(folder: storage.old.path) > 0 { arrivals += 1 }
@@ -170,13 +182,18 @@ final class Library {
             try? await Task.sleep(for: .milliseconds(64))
             if Task.isCancelled { return nil }
         }
+        // Just added, its words not in the index yet: they're read from the book itself.
+        if let book, !(await index.books).contains(book), let own = records[book], let file = file(own) {
+            let hits = await Self.look(for: text, in: book, file, own.format)
+            return Task.isCancelled ? nil : hits
+        }
         let found = await index.search(text, book: book, perBook: book == nil ? Self.perBook : 512)
         return Task.isCancelled ? nil : found
     }
 
     /// The book's file, once it's on this device.
-    func file(_ book: Book) -> URL? { storage.has(book.id) ? storage.file(book.id) : nil }
-    func cover(_ book: Book) -> URL? { book.cover.flatMap { storage.has($0) ? storage.file($0) : nil } }
+    func file(_ book: Book) -> URL? { storage.found(book.id) }
+    func cover(_ book: Book) -> URL? { book.cover.flatMap(storage.found) }
     func books(on shelf: Shelf) -> [Book] { books.filter { $0.on(shelf: shelf.id) } }
 
     // MARK: Changing
@@ -382,7 +399,7 @@ final class Library {
         let task = Task {
             while reindexAgain {
                 reindexAgain = false
-                let done = await index.books, todo = books.filter { !done.contains($0.id) && storage.has($0.id) }
+                let done = await index.books, todo = books.filter { !done.contains($0.id) && storage.has($0.id) }.sorted { $0.lastRead > $1.lastRead }
                 indexing = todo.count
                 for book in todo {
                     await index.add(book.id, Self.words(of: storage.file(book.id), book.format))
@@ -395,6 +412,15 @@ final class Library {
         }
         reindexing = task
         await task.value
+    }
+
+    @concurrent
+    private nonisolated static func look(for text: String, in book: String, _ file: URL, _ format: Book.Format) async -> [SearchHit] {
+        let query = SearchQuery(text)
+        guard !query.isEmpty, let regex = try? NSRegularExpression(pattern: query.pattern, options: .caseInsensitive) else { return [] }
+        var hits: [SearchHit] = []
+        for (k, words) in await words(of: file, format).enumerated() where hits.count < 512 && !Task.isCancelled { hits += query.hits(in: words, book: book, part: k, limit: 512 - hits.count, regex) }
+        return hits
     }
 
     /// A book as text, by chapter or by PDF page.

@@ -9,8 +9,7 @@ struct ReaderScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @AppStorage(Typography.key) private var typography = Typography()
-    @State private var open: OpenBook?
-    @State private var failure: String?
+    @State private var desk = Held()
     @State private var controls = false
     #if os(macOS)
     @State private var pointer = CGPoint.zero
@@ -18,6 +17,16 @@ struct ReaderScreen: View {
     #endif
     @FocusState private var focused: Bool
 
+    /// The book open here, made as the screen first draws, so that its page is in the first frame.
+    private final class Held {
+        var open: OpenBook?
+        var failure: String?
+        /// The file that couldn't be opened: another try waits for another.
+        var tried = -1
+    }
+
+    private var open: OpenBook? { desk.open }
+    private var failure: String? { desk.failure }
     private var book: Book? { model.library.book(id) }
     private var isPDF: Bool { book?.format == .pdf }
     /// A PDF's pages are its own colours, so the surround follows the app, not the paper setting.
@@ -33,6 +42,7 @@ struct ReaderScreen: View {
     #endif
 
     var body: some View {
+        let _ = start()
         ZStack {
             colors.pageColor.ignoresSafeArea()
             #if os(iOS)
@@ -54,7 +64,7 @@ struct ReaderScreen: View {
                 }
                 #if os(macOS)
                 .overlay { card(open) }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.panel)
+                .motion(.quick, value: model.panel)
                 #endif
                 .overlay(alignment: .bottom) {
                     // One container: the pill and the slider's glass are drawn together, not each on its own.
@@ -65,8 +75,8 @@ struct ReaderScreen: View {
                         // the controls are up. (In the top bar its words didn't fit beside the tools on a phone.)
                         if open.cameFrom != nil, open.markRect == nil {
                             Button { open.goBack() } label: {
-                                Label("Back to Your Page", systemImage: "arrow.uturn.backward")
-                                    .font(.footnote.weight(.semibold))
+                                Label("Back to your page", systemImage: "arrow.uturn.backward")
+                                    .type(.label)
                                     .lineLimit(1)
                                     .fixedSize()
                                     .padding(.horizontal, 14)
@@ -86,9 +96,9 @@ struct ReaderScreen: View {
                     }
                 }
             } else if let failure {
-                unopened("Can't Open This Book", "book.closed", failure)
+                unopened("Can't open this book", "book.closed", failure)
             } else if let book, model.library.file(book) == nil {
-                unopened("Not on This Device Yet", "icloud.and.arrow.down", AccountSync.shared.running
+                unopened("Not on this device yet", "icloud.and.arrow.down", AccountSync.shared.running
                          ? "“\(book.title)” is on its way from your aza account."
                          : "“\(book.title)” downloads once the device it was added on has sent it.")
             }
@@ -146,8 +156,7 @@ struct ReaderScreen: View {
             reveal()
         }
         #endif
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controls)
-        .task(id: "\(id) \(model.library.arrivals)") { start() }
+        .motion(.quick, value: controls)
         .onChange(of: typography) { apply() }
         .modifier(KeepsPace(open: open, controls: controls, typography: typography))
         .onChange(of: scheme) { apply() }
@@ -160,8 +169,10 @@ struct ReaderScreen: View {
             focused = true
             reveal()
         }
+        .onDisappear { if case .epub(let reader) = open { reader.closed() } }
         .onAppear {
             focused = true
+            model.arrival = nil
             #if DEBUG
             // Screenshots: `READ_CONTROLS=1` shows the controls, `READ_PANEL=contents|search|appearance` opens a panel.
             let environment = LaunchSettings.environment
@@ -181,18 +192,14 @@ struct ReaderScreen: View {
     @ViewBuilder
     private func page(_ open: OpenBook) -> some View {
         switch open {
-        case .epub(let reader):
-            EPUBPages(reader: reader, background: colors.pageColor)
-                .accessibilityIdentifier("reader.page")
-        case .pdf(let reader):
-            PDFPages(reader: reader, mode: typography.mode, background: colors.pageColor)
-                .accessibilityIdentifier("reader.page")
+        case .epub(let reader): BookPages(reader: reader, background: colors.pageColor).accessibilityIdentifier("reader.page")
+        case .pdf(let reader): BookPages(reader: reader, background: colors.pageColor).accessibilityIdentifier("reader.page")
         }
     }
 
     @ViewBuilder private func finished(_ open: OpenBook) -> some View {
         if open.progress >= 1, open.ready, open.cameFrom == nil {
-            Button { model.close() } label: { Label("Finished. Back to Library", systemImage: "checkmark").font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 44).contentShape(.capsule) }
+            Button { model.close() } label: { Label("Finished. Back to library", systemImage: "checkmark").type(.label).padding(.horizontal, 16).frame(height: 44).contentShape(.capsule) }
                 .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule).transition(.opacity).accessibilityIdentifier("reader.finished")
         }
     }
@@ -213,9 +220,9 @@ struct ReaderScreen: View {
             // The book, and the chapter you're in, centred on the window: not on the bar, which leaves room on the
             // left for the window's buttons.
             VStack(spacing: 1) {
-                Text(book?.title ?? "").font(.subheadline.weight(.semibold))
+                Text(book?.title ?? "").type(.label)
                 if let heading = open.heading, heading != book?.title {
-                    Text(heading).font(.caption).foregroundStyle(.secondary)
+                    Text(heading).type(.note).foregroundStyle(Color.quiet)
                 }
             }
             .lineLimit(1)
@@ -249,9 +256,9 @@ struct ReaderScreen: View {
             }
             .presentation(panel)
             // Solid: a list is read on it, and the page under it is words too.
-            .background(colors.scheme == .dark ? Color(white: 0.13) : .white)
-            .clipShape(.rect(cornerRadius: 22))
-            .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(colors.inkColor.opacity(0.1)) }
+            .background(Color.sheet)
+            .clipShape(.rect(cornerRadius: Measure.card))
+            .overlay { RoundedRectangle(cornerRadius: Measure.card).strokeBorder(colors.inkColor.opacity(0.1)) }
             .shadow(color: .black.opacity(0.14), radius: 24, y: 8)
             .padding(.top, top + 2)
             .padding(.trailing, 14)
@@ -270,12 +277,12 @@ struct ReaderScreen: View {
             tool("list.bullet", "Contents", "reader.contents") { toggle(.contents) }
             tool("magnifyingglass", "Search", "reader.search") { toggle(.search) }
             tool("textformat.size", "Appearance", "reader.appearance") { toggle(.appearance) }
-            tool(open.bookmarked ? "bookmark.fill" : "bookmark", open.bookmarked ? "Remove Bookmark" : "Bookmark This Page", "reader.bookmark") {
+            tool(open.bookmarked ? "bookmark.fill" : "bookmark", open.bookmarked ? "Remove bookmark" : "Bookmark this page", "reader.bookmark") {
                 open.toggleBookmark()
+                Haptic.tick.play()
             }
             .foregroundStyle(open.bookmarked ? AnyShapeStyle(Appearance.shared.tint) : AnyShapeStyle(.primary))
             .accessibilityValue(open.bookmarked ? "on" : "off")
-            .sensoryFeedback(.selection, trigger: open.bookmarked)
         }
         .padding(.horizontal, 4)
         .glassEffect(.regular.interactive(), in: .capsule)
@@ -284,7 +291,7 @@ struct ReaderScreen: View {
     private func tool(_ symbol: String, _ label: String, _ identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: GlassCircle.symbol, weight: .medium))
+                .font(.system(size: GlassCircle.symbol, weight: .medium)) // aza: until AzaUI has buttons of glass
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: GlassCircle.size - 2, height: GlassCircle.size)
                 .contentShape(.rect)
@@ -350,6 +357,7 @@ struct ReaderScreen: View {
                 ForEach(Tint.allCases, id: \.self) { tint in
                     Button {
                         if let tapped { open.recolor(tapped, tint) } else { open.highlight(tint) }
+                        Haptic.tick.play()
                     } label: {
                         Circle().fill(tint.color.gradient)
                             .frame(width: 24, height: 24)
@@ -359,7 +367,7 @@ struct ReaderScreen: View {
                             .frame(width: 40, height: 44)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(PressStyle())
+                    .buttonStyle(PressStyle(corner: Corner.large))
                     .accessibilityLabel(tapped == nil ? "Highlight \(tint.name.lowercased())" : tint.name)
                     .accessibilityIdentifier("tint.\(tint.rawValue)")
                 }
@@ -371,12 +379,12 @@ struct ReaderScreen: View {
                             open.dismissTapped()
                         }
                         .accessibilityIdentifier("highlight.copy")
-                        Button("Remove Highlight", systemImage: "trash") { open.remove(highlight: tapped) }
+                        Button("Remove highlight", systemImage: "trash") { open.remove(highlight: tapped) }
                             .accessibilityIdentifier("highlight.remove")
                     }
                     .labelStyle(.iconOnly)
-                    .font(.system(size: 16, weight: .medium))
-                    .buttonStyle(PressStyle())
+                    .type(.detail)
+                    .buttonStyle(PressStyle(corner: Corner.large))
                     .frame(width: 44, height: 44)
                 }
             }
@@ -386,8 +394,7 @@ struct ReaderScreen: View {
             .glassEffect(.regular.tint(colors.pageColor.opacity(0.9)).interactive(), in: .capsule)
             .overlay(Capsule().strokeBorder(colors.inkColor.opacity(0.1), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
-            .transition(.scale(scale: 0.92).combined(with: .opacity))
-            .sensoryFeedback(.selection, trigger: current)
+            .transition(.appear)
         }
     }
 
@@ -406,24 +413,27 @@ struct ReaderScreen: View {
         } description: {
             Text(message)
         } actions: {
-            Button("Back to Library") { model.close() }.buttonStyle(.glass).accessibilityIdentifier("reader.close")
+            Button("Back to library") { model.close() }.buttonStyle(.glass).accessibilityIdentifier("reader.close")
         }
     }
 
     // MARK: Opening
 
     private func start() {
-        guard open?.id != id, let book, let file = model.library.file(book) else { return }
+        guard desk.open == nil, let book, let file = model.library.file(book), desk.tried != model.library.arrivals else { return }
+        desk.tried = model.library.arrivals
         Log.note("reader: opening \(book.title)")
         do {
             let opened = try OpenBook(book, file: file, library: model.library, typography: typography, colors: colors)
             opened.setTap { x in tapped(x) }
-            if case .epub(let reader) = opened { reader.openOutside = { openURL($0) } }
-            open = opened
-            failure = nil
-            arrive()
+            switch opened {
+            case .epub(let reader): reader.openOutside = { openURL($0) }
+            case .pdf(let reader): reader.openOutside = { openURL($0) }
+            }
+            (desk.open, desk.failure) = (opened, nil)
+            if let arrival = model.arrival { go(to: arrival, in: opened) }
         } catch {
-            failure = error.localizedDescription
+            desk.failure = error.localizedDescription
         }
     }
 
@@ -431,6 +441,10 @@ struct ReaderScreen: View {
     private func arrive() {
         guard let open, let arrival = model.arrival else { return }
         model.arrival = nil
+        go(to: arrival, in: open)
+    }
+
+    private func go(to arrival: AppModel.Arrival, in open: OpenBook) {
         switch arrival {
         case .anchor(let anchor): open.go(anchor: anchor)
         case .hit(let hit, let query): open.go(to: hit, query: SearchQuery(query))
@@ -468,7 +482,11 @@ struct ReaderScreen: View {
     }
 
     private func apply() {
-        if case .epub(let reader) = open { reader.set(typography, colors, animates: !reduceMotion) }
+        switch open {
+        case .epub(let reader): reader.set(typography, colors, animates: !reduceMotion)
+        case .pdf(let reader): reader.set(paging: typography.mode == .pages)
+        case nil: break
+        }
     }
 }
 
@@ -479,9 +497,9 @@ private struct StepsBack: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         content
-            .background { if on { RoundedRectangle(cornerRadius: 28).fill(colors.pageColor).shadow(color: .black.opacity(0.14), radius: 24, y: 8).ignoresSafeArea().transition(.opacity) } }
+            .background { if on { RoundedRectangle(cornerRadius: Corner.large).fill(colors.pageColor).shadow(color: .black.opacity(0.14), radius: 24, y: 8).ignoresSafeArea().transition(.opacity) } }
             // Its edge lies over the page, whose picture reaches it.
-            .overlay { if on { RoundedRectangle(cornerRadius: 28).stroke(colors.inkColor.opacity(0.1)).ignoresSafeArea().allowsHitTesting(false).transition(.opacity) } }
+            .overlay { if on { RoundedRectangle(cornerRadius: Corner.large).stroke(colors.inkColor.opacity(0.1)).ignoresSafeArea().allowsHitTesting(false).transition(.opacity) } }
             .scaleEffect(on ? 0.796875 : 1, anchor: UnitPoint(x: 0.5, y: 0.375))
             // As much air above it as below.
             .offset(y: on ? -4 : 0)
@@ -524,7 +542,7 @@ struct GlassCircle: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: Self.symbol, weight: .semibold))
+            Image(systemName: symbol).font(.system(size: Self.symbol, weight: .semibold)) // aza: until AzaUI has buttons of glass
                 .frame(width: Self.size, height: Self.size).contentShape(.circle)
         }
         .buttonStyle(.plain)
@@ -564,7 +582,7 @@ private extension View {
             .presentationDetents(panel == .search ? [.large] : panel == .appearance ? [.height(720), .large] : [.medium, .large])
             .presentationDragIndicator(.visible)
             // Solid: a list is read on it, and the page under it is words too.
-            .presentationBackground(Color(.systemBackground))
+            .presentationBackground(Color.sheet)
             #endif
     }
 }
@@ -580,7 +598,7 @@ private struct ReaderHeader: View {
 
     var body: some View {
         Text(open.heading ?? title)
-            .font(.caption.weight(.medium))
+            .type(.note)
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .foregroundStyle(colors.inkColor.opacity(0.5))
@@ -592,7 +610,7 @@ private struct ReaderHeader: View {
                 // A bookmarked page wears a ribbon at its corner.
                 if open.bookmarked, !controls {
                     Image(systemName: "bookmark.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .type(.label)
                         // In the page's own ink, unless a colour was chosen.
                         .foregroundStyle(Appearance.shared.accent == Appearance.standard ? colors.inkColor : Appearance.shared.tint)
                         .padding(.trailing, 24)
@@ -623,7 +641,7 @@ private struct ReaderFooter: View {
             Spacer()
             Text(open.progress.percent).accessibilityIdentifier("reader.progress")
         }
-        .font(.caption.weight(.medium))
+        .type(.note)
         .lineLimit(1)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .monospacedDigit()

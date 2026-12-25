@@ -35,6 +35,8 @@ struct Sheet {
         var body: Range<Int32>
         /// Specificity, then where the rule came: later wins between equals.
         var rank: Int
+        /// Whether it matches depends on more than the element's name, classes and what it's in.
+        var looksAround: Bool
     }
 
     private var rules: [Rule] = []
@@ -89,7 +91,7 @@ struct Sheet {
             for part in head.split(separator: 0x2C) {
                 guard let selector = Selector(String(decoding: part, as: UTF8.self), names) else { continue }
                 let k = Int32(rules.count)
-                rules.append(Rule(selector: selector, body: body, rank: selector.specificity << 32 | rules.count))
+                rules.append(Rule(selector: selector, body: body, rank: selector.specificity << 32 | rules.count, looksAround: selector.looksAround))
                 let own = selector.parts[0].compound
                 if own.id >= 0 { byID[own.id, default: []].append(k) }
                 else if let c = own.classes.first { byClass[c, default: []].append(k) }
@@ -277,26 +279,81 @@ struct Sheet {
         static let nothing = Declared()
     }
 
+    /// Elements the same rules apply to, but for those that look at the element's own attributes or the ones before it: a
+    /// book's paragraphs are mostly one kind, and are asked about once.
+    private struct Kind: Hashable { var parent: Int32, name: Int32, classes: [Int32] }
+    private struct Asked { var found: [(rank: Int, rule: Int)], own: [Int32], all: Declared }
+
+    /// For one chapter: what's been asked is remembered by its nodes.
     mutating func declared(for n: Markup.ID, in m: Markup) -> Declared {
-        let node = m.nodes[n]
-        var found: [(rank: Int, rule: Int)] = []
-        func look(_ list: [Int32]?) {
-            for k in list ?? [] where rules[Int(k)].selector.matches(n, m) { found.append((rules[Int(k)].rank, Int(k))) }
+        let node = m.nodes[n], kind = Kind(parent: node.parent, name: node.name, classes: Array(m.classes[Int(node.classes)..<Int(node.classes + node.classCount)]))
+        let asked: Asked
+        if let held = kinds[kind] { asked = held } else {
+            var found: [(rank: Int, rule: Int)] = [], own: [Int32] = []
+            func look(_ list: [Int32]?) {
+                for k in list ?? [] {
+                    if rules[Int(k)].looksAround { own.append(k) } else if matches(Int(k), n, m, 0) { found.append((rules[Int(k)].rank, Int(k))) }
+                }
+            }
+            look(byAny)
+            look(byTag[node.name])
+            for c in kind.classes { look(byClass[c]) }
+            found.sort { $0.rank < $1.rank }
+            asked = Asked(found: found, own: own, all: declared(found, nil))
+            kinds[kind] = asked
         }
-        look(byAny)
-        look(byTag[node.name])
-        if node.id >= 0 { look(byID[node.id]) }
-        for c in Int(node.classes)..<Int(node.classes + node.classCount) { look(byClass[m.classes[c]]) }
+        var more: [(rank: Int, rule: Int)] = []
+        for k in asked.own + (node.id >= 0 ? byID[node.id] ?? [] : []) where matches(Int(k), n, m, 0) { more.append((rules[Int(k)].rank, Int(k))) }
         let inline = m.attribute(n, "style")
-        if found.isEmpty, inline == nil { return .nothing }
-        found.sort { $0.rank < $1.rank }
+        if more.isEmpty, inline == nil { return asked.all }
+        return declared((asked.found + more).sorted { $0.rank < $1.rank }, inline)
+    }
+
+    private mutating func declared(_ found: [(rank: Int, rule: Int)], _ inline: String?) -> Declared {
         var out = Declared.nothing
         for f in found { for k in rules[f.rule].body { out.take(bodies[Int(k)]) } }
-        if let inline {
-            for own in declarations(Array(inline.utf8)[...]) { out.take(own) }
-        }
+        if let inline { for own in declarations(Array(inline.utf8)[...]) { out.take(own) } }
         return out
     }
+
+    /// Whether an element matches a rule's selector, from its `k`th compound on.
+    private mutating func matches(_ rule: Int, _ n: Markup.ID, _ m: Markup, _ k: Int) -> Bool {
+        guard rules[rule].selector.parts[k].compound.matches(n, m) else { return false }
+        if k + 1 == rules[rule].selector.parts.count { return true }
+        switch rules[rule].selector.parts[k].combinator {
+        case ">": return m.parent(n).map { matches(rule, $0, m, k + 1) } ?? false
+        case "+":
+            guard let parent = m.parent(n) else { return false }
+            // The element before this one: on from the last one asked for, as they're asked for in order.
+            var (seen, at) = before[Int32(parent)] ?? (-1, m.nodes[parent].first)
+            if seen >= n { (seen, at) = (-1, m.nodes[parent].first) }
+            while at >= 0, Int(at) < n { if m.isElement(Int(at)) { seen = at }; at = m.nodes[Int(at)].next }
+            before[Int32(parent)] = (seen, at)
+            return seen >= 0 && matches(rule, Int(seen), m, k + 1)
+        case "~":
+            guard let parent = m.parent(n) else { return false }
+            // The first before this one that matches does for all that come after it.
+            let key = Sought(rule: Int32(rule), part: Int32(k), parent: Int32(parent))
+            var (first, at) = sought[key] ?? (-1, m.nodes[parent].first)
+            while first < 0, at >= 0, Int(at) < n {
+                if m.isElement(Int(at)), matches(rule, Int(at), m, k + 1) { first = at }
+                at = m.nodes[Int(at)].next
+            }
+            sought[key] = (first, at)
+            return first >= 0 && first < n
+        default:
+            var p = m.parent(n)
+            while let above = p {
+                if matches(rule, above, m, k + 1) { return true }
+                p = m.parent(above)
+            }
+            return false
+        }
+    }
+    private struct Sought: Hashable { var rule: Int32, part: Int32, parent: Int32 }
+    private var kinds: [Kind: Asked] = [:]
+    private var before: [Int32: (Int32, Int32)] = [:]
+    private var sought: [Sought: (Int32, Int32)] = [:]
 }
 
 /// A CSS selector: compounds joined by descendant, child and sibling combinators.
@@ -422,24 +479,9 @@ struct Selector {
         return (own, op, equals.map { text[text.index(after: $0)...].trimmingCharacters(in: CharacterSet(charactersIn: " \t\n'\"")) } ?? "")
     }
 
-    func matches(_ n: Markup.ID, _ m: Markup) -> Bool { matches(n, m, 0) }
-
-    private func matches(_ n: Markup.ID, _ m: Markup, _ k: Int) -> Bool {
-        guard parts[k].compound.matches(n, m) else { return false }
-        guard k + 1 < parts.count else { return true }
-        switch parts[k].combinator {
-        case ">": return m.parent(n).map { matches($0, m, k + 1) } ?? false
-        case "+", "~":
-            guard let parent = m.parent(n) else { return false }
-            let before = m.elements(parent).prefix { $0 < n }
-            return parts[k].combinator == "+" ? before.last.map { matches($0, m, k + 1) } ?? false : before.contains { matches($0, m, k + 1) }
-        default:
-            var p = m.parent(n)
-            while let above = p {
-                if matches(above, m, k + 1) { return true }
-                p = m.parent(above)
-            }
-            return false
-        }
+    /// Whether it matches depends on more than the element's name, classes and what it's in.
+    var looksAround: Bool {
+        let own = parts[0]
+        return (parts.count > 1 && (own.combinator == "+" || own.combinator == "~")) || own.compound.firstChild || own.compound.lastChild || own.compound.firstOfType || !own.compound.attributes.isEmpty
     }
 }

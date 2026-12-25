@@ -19,7 +19,7 @@ enum OpenBook {
     init(_ book: Book, file: URL, library: Library, typography: Typography, colors: PaperColors) throws {
         switch book.format {
         case .epub: self = .epub(try EPUBReader(book: book, file: file, library: library, typography: typography, colors: colors))
-        case .pdf: self = .pdf(try PDFReader(book: book, file: file, library: library))
+        case .pdf: self = .pdf(try PDFReader(book: book, file: file, library: library, paging: typography.mode == .pages))
         }
     }
 
@@ -90,7 +90,7 @@ enum OpenBook {
     var markRect: CGRect? {
         switch self {
         case .epub(let r): r.tapped?.rect ?? r.selection?.rect
-        case .pdf(let r): r.tapped?.rect
+        case .pdf(let r): r.tapped?.rect ?? r.selection?.rect
         }
     }
 
