@@ -455,12 +455,12 @@ struct AppearancePanel: View {
     }
 
     private func switchRow(_ title: String, _ on: Binding<Bool>, _ identifier: String) -> some View {
-        Row(title) {
+        Row(title, end: {
             Toggle(title, isOn: on).labelsHidden().toggleStyle(.switch).accessibilityIdentifier(identifier)
                 #if os(macOS)
                 .controlSize(.small)
                 #endif
-        }
+        })
     }
 
     private var typeface: some View {

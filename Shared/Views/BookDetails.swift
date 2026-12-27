@@ -142,7 +142,7 @@ struct BookDetails: View {
         }
     }
 
-    private func toggle(_ name: String, _ on: Binding<Bool>) -> some View { Row(name) { Toggle(name, isOn: on).labelsHidden().toggleStyle(.switch) } }
+    private func toggle(_ name: String, _ on: Binding<Bool>) -> some View { Row(name, end: { Toggle(name, isOn: on).labelsHidden().toggleStyle(.switch) }) }
     private func fact(_ label: String, _ value: String) -> some View { Row(label, wide: true) { Text(value).type(.detail).foregroundStyle(Color.quiet).monospacedDigit() } }
 
     private func save() {
