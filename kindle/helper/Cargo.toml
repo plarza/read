@@ -11,8 +11,8 @@ path = "src/main.rs"
 [dependencies]
 # Read's data, and the engines it stands on, as the apps have them: `Libraries/deps.sh` unpacks them.
 read-data = { path = "../../Libraries/data" }
-aza = { path = "../../Libraries/.deps/sync/.deps/protocol/crates/aza", features = ["client"] }
-aza-sync = { path = "../../Libraries/.deps/sync/crates/sync" }
+aza = { path = "../../Libraries/.deps/protocol/crates/aza", features = ["client"] }
+aza-sync = { path = "../../Libraries/.deps/protocol/sync/crates/sync" }
 anyhow = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 serde = { version = "1", features = ["derive"] }
@@ -25,7 +25,7 @@ html5ever = "0.40"
 markup5ever_rcdom = "0.40.1"
 
 [dev-dependencies]
-aza-sync = { path = "../../Libraries/.deps/sync/crates/sync", features = ["fake"] }
+aza-sync = { path = "../../Libraries/.deps/protocol/sync/crates/sync", features = ["fake"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]

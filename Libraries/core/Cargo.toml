@@ -12,9 +12,9 @@ crate-type = ["staticlib", "cdylib"]
 [dependencies]
 read-data = { path = "../data" }
 # The store and aza are the copies aza-sync builds against: two copies would be two SQLites.
-aza-store-swift = { path = "../.deps/sync/.deps/store/crates/swift" }
-aza-swift = { path = "../.deps/sync/.deps/protocol/crates/aza-swift" }
-aza-sync = { path = "../.deps/sync/crates/sync" }
-aza-sync-swift = { path = "../.deps/sync/crates/swift", default-features = false }
+aza-store-swift = { path = "../.deps/protocol/store/crates/swift" }
+aza-swift = { path = "../.deps/protocol/crates/aza-swift" }
+aza-sync = { path = "../.deps/protocol/sync/crates/sync" }
+aza-sync-swift = { path = "../.deps/protocol/sync/crates/swift", default-features = false }
 thiserror = "2"
 uniffi = { version = "0.33", features = ["tokio"] }
