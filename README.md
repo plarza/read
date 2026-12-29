@@ -15,7 +15,7 @@ place in each, highlights, bookmarks and shelves are on every device, including 
 ```sh
 mise run libraries          # Read's data, aza-sync, aza-store and AzaKit as one library: once, and after deps.lock changes
 mise run project && open Read.xcodeproj
-mise run deploy             # Mac app into /Applications, iPhone app to TestFlight
+mise run deploy             # Mac app into /Applications, iPhone app onto the iPhone
 mise run import-readest     # copy this Mac's Readest library in
 ```
 
@@ -46,7 +46,7 @@ Needs Xcode 27 and [mise](https://mise.jdx.dev), which brings the pinned tools. 
 mise run test                    # the engine, then UI tests on the simulator
 mise run test:data               # the library's data and the Kindle's sync, on a pretend node
 mise run compare                 # today's engine (58bfb10) against this one, on invented books (bench/books.py)
-mise run testflight              # iPhone build to TestFlight
+mise run install:phone           # onto the iPhone
 mise run kindle:build            # readsync into the KOReader plugin
 mise run kindle:install          # onto the Kindle over USB, or SSH to $KINDLE
 mise run kindle:check            # CFI and XPointer against crengine (Docker): after any CFI or Markup change

@@ -58,27 +58,14 @@ run = [
   "rm -rf /Applications/Read.app && ditto build/Build/Products/Release/Read.app /Applications/Read.app",
 ]
 
-[tasks.testflight]
-description = "A Release build of the iPhone app, uploaded to TestFlight"
+[tasks."install:phone"]
+description = "A Release build of the iPhone app, installed on the iPhone and opened"
 depends = ["project"]
-shell = "bash -euo pipefail -c"
-run = '''
-# Exporting, Xcode's rsync starts another from the PATH, and only Apple's understands it: any other fails the
-# export ("Copy failed").
-export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-auth=(-allowProvisioningUpdates -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8"
-  -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-rm -rf build/Read.xcarchive build/testflight
-# Each upload needs a higher build number than the last: the time, in UTC.
-xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath build/Read.xcarchive CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" "${auth[@]}" -skipMacroValidation -quiet archive
-xcodebuild -exportArchive -archivePath build/Read.xcarchive -exportOptionsPlist release/TestFlight.plist \
-  -exportPath build/testflight "${auth[@]}"
-'''
+run = '"${UI:-$HOME/aza/ui}/scripts/phone.sh" Read.xcodeproj Read-iOS -skipMacroValidation'
 
 [tasks.deploy]
-description = "The Mac app in /Applications, and the iPhone's on TestFlight"
-depends = ["install:mac", "testflight"]
+description = "The Mac app in /Applications, and the iPhone's on the iPhone"
+depends = ["install:mac", "install:phone"]
 
 [tasks.import-readest]
 description = "Copies this Mac's Readest library into Read's; safe to run again. Extra args go to read-import (--cloud <json>, --fixes <json>, --replace <hash>=<file>, --dry-run)"
