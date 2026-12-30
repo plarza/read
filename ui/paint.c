@@ -182,6 +182,7 @@ static bool rested(const Closer *c) {
 static void picture(void *context, const ReadPicture *what, ReadBox r, float dim) {
   const Painting *p = context;
   if (what->kind == READ_RULE || r.w < p->px || r.h < p->px) return;   // a rule is a box
+  if (what->kind == READ_SOUND) return media_draw(what, (Rect){p->at.x + r.x, p->at.y + r.y, r.w, r.h}, painted(p, p->paper->ink, 1));
   uint64_t key = what->key;
   uint32_t ink = 0;
   if (what->kind != READ_IMAGE) ink = p->paper->ink & 0xffffff, key = mixed(key ^ mixed(ink + 1));   // it may be drawn in the text's own colour
@@ -192,6 +193,7 @@ static void picture(void *context, const ReadPicture *what, ReadBox r, float dim
   if (c->now != c->shown && rested(c)) c->shown = c->now;     // the one that is there stands until the larger one is
   float most = 4096 / (maxf(r.w, r.h) / p->px), times = clampf(c->shown, 1, maxf(most, 1));
   plate(key, (int)lroundf(r.w / p->px * times), (int)lroundf(r.h / p->px * times), how);
+  if (what->kind == READ_VIDEO) media_draw(what, (Rect){p->at.x + r.x, p->at.y + r.y, r.w, r.h}, painted(p, p->paper->ink, 1));
 }
 
 // Where two tiles meet is a pixel's edge on the screen: nothing shows between them, and at rest a tile's pixels are the screen's.

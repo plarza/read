@@ -85,6 +85,7 @@ void reader_open(const char *book, const char *anchor, int32_t part, ReadSpan sp
 void reader_close(void);
 bool reader_is_open(void);                                      // to stay
 float reader_in(void);                                          // 0 to 1
+void media_draw(const ReadPicture *p, Rect r, Color ink);        // a sound or a film on a page, waiting to be touched (notes.c)
 ReadReader *reading(void);                                      // or NULL
 bool reader_step(float dt);
 void reader_draw(void);
