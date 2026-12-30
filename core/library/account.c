@@ -134,7 +134,8 @@ static void settle(Account *a) {
 
 const char *account_problem(const Account *a) {
   if (!a) return "";
-  return a->state == READ_TURNED_AWAY ? "This device was signed out in the aza app. Sign in again to keep syncing." : a->problem;
+  // What went wrong signing in again is said, and not only that one has to.
+  return a->state == READ_TURNED_AWAY && !a->problem[0] ? "This device was signed out in the aza app. Sign in again to keep syncing." : a->problem;
 }
 
 static void become(Account *a, ReadAccountState state, Person *person) {   // takes the person over

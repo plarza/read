@@ -54,12 +54,10 @@ targetTemplates:
         buildPhase: resources
     postCompileScripts:
       - name: Shaders
-        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH" $([ "$CONFIGURATION" != Release ] || echo ready)'
         basedOnDependencyAnalysis: false
+    # Not here: AVFoundation, AVKit, PhotosUI and CoreMotion, which are loaded once they are asked for (app_late).
     dependencies:
-      - sdk: AVFoundation.framework
-      - sdk: AVKit.framework
-      - sdk: Accelerate.framework
       - sdk: CoreGraphics.framework
       - sdk: CoreText.framework
       - sdk: ImageIO.framework
@@ -79,8 +77,6 @@ targets:
       - hosts/ios.m
     dependencies:
       - sdk: UIKit.framework
-      - sdk: CoreMotion.framework
-      - sdk: PhotosUI.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.read

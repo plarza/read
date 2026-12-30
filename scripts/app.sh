@@ -8,11 +8,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != in-turn ]; then
-  mise run project; python3 tests/make-fixtures.py > /dev/null
+  mise run project; python3 tests/make-fixtures.py > /dev/null; python3 tests/make-complete.py tests/fixtures
   if [ "${1:-}" = mac ]; then
     xcodebuild -project Read.xcodeproj -scheme Read-macOS -configuration Debug -destination 'generic/platform=macOS' -derivedDataPath build/app -jobs 4 CODE_SIGNING_ALLOWED=NO -quiet build
     own=$PWD/build/app/mac; rm -rf "$own"; mkdir -p "$own/given"; cp tests/fixtures/*.epub tests/fixtures/*.pdf "$own/given/"
-    left=${2:-$(grep -v '^#' tests/app.txt | tr '\n' ';')} testing=-uiTesting bad=0
+    left=${2:-$(grep -v '^#' tests/app.txt | sed 's/^mac //' | tr '\n' ';')} testing=-uiTesting bad=0
     while [ -n "$left" ]; do
       now=${left%%;again;*}; [ "$now" = "$left" ] && left= || left=${left#*;again;}
       READ_LIBRARY=$own READ_ADD=${testing:+$own/given} AZ_TELL=1 READ_DRIVE="$now; quit" build/app/Build/Products/Debug/Read.app/Contents/MacOS/Read $testing 2>&1 | grep -E '^(ok|FAIL|[0-9]+ failed|[a-z].*|tell .*first frame)' | tee build/app/said
@@ -27,7 +27,7 @@ if [ "${1:-}" != in-turn ]; then
       -destination "id=%UDID%" -parallel-testing-enabled NO -collect-test-diagnostics never -test-timeouts-enabled YES -maximum-test-execution-time-allowance 120 ${2:+"-only-testing:Hands/Hands/$2"}
   fi
   xcodebuild -project Read.xcodeproj -scheme Read-iOS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/app -jobs 4 CODE_SIGNING_ALLOWED=NO -quiet build
-  exec ~/aza/rebuild/sim.sh ${PAD:+--ipad} read "$PWD/scripts/app.sh" in-turn "${1:-$(grep -v '^#' tests/app.txt | tr '\n' ';')}"
+  SIM_ANY=1 exec ~/aza/rebuild/sim.sh ${PAD:+--ipad} read "$PWD/scripts/app.sh" in-turn "${1:-$(grep -v -e '^#' -e '^mac ' tests/app.txt | tr '\n' ';')}"
 fi
 out=$PWD/build/app/said
 xcrun simctl install "$UDID" build/app/Build/Products/Debug-iphonesimulator/Read.app

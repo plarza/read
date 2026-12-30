@@ -291,6 +291,14 @@ int pages_stand(Stands *out, int most) {
   memcpy(out, two, (size_t)n * sizeof *out);
   return n;
 }
+bool pages_where(const ReadLeaf *l, Stands *out) {
+  for (int k = (int)floorf(at.at); k <= (int)ceilf(at.at); k++) {
+    Stands two[2];
+    for (int i = 0, n = places(k, (k - at.at) * dir() * wide(), two); i < n; i++)
+      if (two[i].leaf == l) return *out = two[i], true;
+  }
+  return false;
+}
 static void draw(int k, float alpha) {
   float x = roundf((k - at.at) * dir() * wide() * on.scale) / on.scale;   // on whole pixels: sharp, and each letter is the one it was
   Stands two[2];
@@ -300,7 +308,8 @@ static void draw(int k, float alpha) {
 void pages_draw(float alpha) {
   if (!here.r) return;
   int first = (int)floorf(at.at + .001f), last = (int)ceilf(at.at - .001f);
-  for (int k = first; k <= last; k++) draw(k, alpha * (az_still && !in_hand ? fade_in : 1));
+  for (int k = first; k <= last; k++)
+    if (!k || closer.z < 1.03f) draw(k, alpha * (az_still && !in_hand ? fade_in : 1));   // looked at closer it is alone
   if (first != last) return;
   for (int k = -1; k <= 1; k += 2) {                            // beside the screen, once: every letter on it is there before it comes
     Side *s = held + NEAR + k;

@@ -205,7 +205,7 @@ void search_draw(float whole) {
     if (r->kind == NOTE) {
       TextStyle t = type(14.5f, 430, QUIET);
       t.color.a *= a;
-      const char *left_ = !mine->indexing ? "" : mine->indexing == 1 ? "1 book is still being read in" : kept_format("%s are still being read in", count_of(mine->indexing, "book", "books"));
+      const char *left_ = !mine->indexing ? "" : mine->indexing == 1 ? "1 book is still to be searched" : kept_format("%s are still to be searched", count_of(mine->indexing, "book", "books"));
       if (r->n) {
         TextStyle big = in_middle(type(17, 640, INK)), small = in_middle(t);
         big.color.a *= a;

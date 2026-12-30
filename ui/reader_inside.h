@@ -2,7 +2,7 @@
 #pragma once
 #include "app.h"
 
-enum { H_LINK = 288, H_FLIES, H_NOTE_GO, H_PICTURE, H_COLORS };   // of the reader's own, up to 319
+enum { H_LINK = 288, H_FLIES, H_NOTE_GO, H_PICTURE, H_COLORS, H_THING, H_SOUND };   // of the reader's own, up to 319
 
 // ---- the book that is open (reader.c)
 typedef struct {
@@ -48,6 +48,7 @@ void pages_go_far(bool end);                                    // to the chapte
 bool pages_move(void);
 void pages_wheel(AzWheel how, float dx, float dy);
 int pages_stand(Stands *out, int most);
+bool pages_where(const ReadLeaf *l, Stands *out);               // also while they move
 ReadSpan pages_numbers(void);                                   // [from, to) of those seen together, two of a PDF
 
 // ---- the whole book one below the other (scrolling.c); or, set in columns that run down, one beside the other
@@ -96,6 +97,7 @@ AzValue scrubber_value(void);
 // ---- what is selected, and what a mark can be (marking.c)
 void marking_say(void);                                         // while drawing: the words on the page, for the system to select
 void marking_draw(void);
+ReadSpan marking_seen(const Stands *s, int32_t length);         // what of its text, so long, is on the screen
 bool marking_step(float dt);
 bool marking_tap(const Stands *s, float x, float y);            // a highlight there: its colours
 void marking_end(void);
@@ -108,7 +110,8 @@ bool marking_selects(const ReadLeaf *l, ReadMark *out);         // what is selec
 // ---- what a link, a picture, a sound opens (notes.c)
 bool notes_tap(const Stands *s, float x, float y);              // there was something to open
 void notes_link(int n);                                         // the n-th that was said to be on the page
-void notes_say(void);                                           // while drawing: the links and pictures there are, for the keys and a screen reader
+void notes_thing(int n);                                        // or the n-th picture, sound or film
+void notes_say(void);                                           // while drawing: the links, pictures, sounds and films there are, for the keys and a screen reader
 void notes_draw(void);
 bool notes_step(float dt);
 void notes_act(AzHot h, float x, float y);
@@ -120,4 +123,8 @@ bool picture_pinch(AzPhase phase, float scale, float x, float y);   // true: it 
 void picture_hand(const AzHand *h);
 void picture_nudge(float dx, float dy);
 void sound_end(void);
+void sound_hand(const AzHand *h);                               // the one that plays: a touch lets it rest or go on, a drag goes to another place in it
+void sound_nudge(int by);
+AzValue sound_value(void);
+void grown(int card, Rect r, float fx, float fy, float k);      // what was drawn from az_card_begin on comes out of a point (marking.c)
 void notes_forget(void);                                        // all of it, at once

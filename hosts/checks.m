@@ -1,6 +1,6 @@
 // The app itself, by script, for tests/app.sh and for whoever wants to see it: READ_ADD names files (or folders of them) to add at launch, READ_DRIVE says what is done then.
-//   wait 1 · tap x y · name Label · drag x y dx dy · key esc · type words · open Title · do find · until Label (8 seconds at most) · gone Label · leave · back · tell words · link
-//   URL · names · quit
+//   wait 1 · tap x y · name Label · drag x y dx dy · key esc · type words · open Title · do find · until Label (8 seconds at most) · gone Label · says Label = words · back · tell
+//   words · link URL · names · pace · quit
 // Only in a build that isn't shipped.
 #import "host.h"
 void checks_begin(void);
@@ -72,6 +72,21 @@ static void drive(NSString *script) { // on a thread of its own
         while (named(words, &r) != want && CACurrentMediaTime() - from < 8) usleep(8000);
         bool so = named(words, &r) == want;
         failed += !so, printf("%s %s %s (%.0f ms)\n", so ? "ok  " : "FAIL", what.UTF8String, words.UTF8String, (CACurrentMediaTime() - from) * 1e3);
+      } else if ([what isEqual:@"says"]) { // Label = what a screen reader is to be told of it, or how that begins: within eight seconds
+        NSArray<NSString *> *both = [words componentsSeparatedByString:@" = "];
+        double from = CACurrentMediaTime();
+        NSString *said = @"nothing: it isn't there";
+        bool so = false;
+        for (; !so && CACurrentMediaTime() - from < 8; usleep(8000)) {
+          az_lock();
+          int count;
+          const AzHot *all = az_hots(&count);
+          for (int i = 0; i < count; i++)
+            if (all[i].label && !strcmp(all[i].label, both[0].UTF8String)) said = @(app_ways.value(all[i].what, all[i].n).text);
+          az_unlock();
+          so = [said hasPrefix:both.lastObject];
+        }
+        failed += !so, printf("%s %s says %s\n", so ? "ok  " : "FAIL", both[0].UTF8String, said.UTF8String);
       } else if ([what isEqual:@"tell"])
         printf("%s\n", words.UTF8String);
       else if ([what isEqual:@"names"]) {

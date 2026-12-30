@@ -161,6 +161,10 @@ static void a_book_is_added_once_and_comes_back_with_its_marks(void) {
   CHECK(test_add(l, test_path("other.zip")).id[0]);             // by its bytes, whatever it's called
   TestDone bad = test_add(l, test_path("note.TXT"));
   CHECK_STR(aza_str(bad.error.message), "Read opens EPUB and PDF files, not .txt.");
+  aza_write_file(test_path("called.epub"), AZA_STR("only called one"), NULL), aza_write_file(test_path("nothing.pdf"), AZA_STR(""), NULL);
+  TestDone called = test_add(l, test_path("called.epub")), nothing = test_add(l, test_path("nothing.pdf"));
+  CHECK_STR(aza_str(called.error.message), "This file isn't an EPUB, only called one.");
+  CHECK_STR(aza_str(nothing.error.message), "This file is empty.");
   CHECK(!bad.id[0] && test_add(l, test_path("cut.epub")).error.problem && test_add(l, test_path("nowhere.epub")).error.problem);
   CHECK_INT(count_of(l), 2);
   read_highlight(l, one.id, AZA_STR("a"), AZA_STR("lamp"), 0.25, READ_GREEN);

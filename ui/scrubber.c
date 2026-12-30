@@ -10,13 +10,15 @@ static Spring lift;                                            // the bar and it
 static Rect bar;                                               // where it was drawn
 
 bool scrubber_held(void) { return held.on; }
-float scrubber_high(void) { return on.wide ? 36 : 104; }
+static bool flat(void) { return on.wide || on.h < 512; }        // all in one line: a window's, and a phone's that lies on its side
+float scrubber_high(void) { return on.wide ? 36 : flat() ? 56 : 104; }
 static double at_now(void) { return held.on && held.moved ? held.at : here.now.progress; }
 
 static int parts_of(const ReadStretch **out) { return read_stretches(here.r, (int32_t)maxf(1, bar.w / 5), out); }
 static float gap_of(int count) { return count > 1 ? minf(3, maxf(1, bar.w / (float)count * .25f)) : 0; }   // less, the more there are
 static float usable(int count) { return maxf(bar.w - gap_of(count) * (float)(count - 1), 0); }
-static float x_of(double progress, int part, int count) { return bar.x + (float)progress * usable(count) + (float)part * gap_of(count); }
+static float mirrored(float x) { return here.now.backwards ? 2 * bar.x + bar.w - x : x; }   // a book whose pages go from right to left goes so here too
+static float x_of(double progress, int part, int count) { return mirrored(bar.x + (float)progress * usable(count) + (float)part * gap_of(count)); }
 static int part_at(double progress, const ReadStretch *all, int count) {
   int k = count - 1;
   while (k > 0 && all[k].from > progress + 1e-6) k--;
@@ -24,7 +26,8 @@ static int part_at(double progress, const ReadStretch *all, int count) {
 }
 static int part_under(float x, const ReadStretch *all, int count) {
   int k = count - 1;
-  while (k > 0 && x_of(all[k].from, k, count) - gap_of(count) / 2 > x) k--;
+  x = mirrored(x);
+  while (k > 0 && mirrored(x_of(all[k].from, k, count)) - gap_of(count) / 2 > x) k--;
   return k;
 }
 static const char *heading_at(double at) {
@@ -76,7 +79,7 @@ void scrubber_hand(const AzHand *h) {
   if (!held.moved && h->phase == AZ_MOVE && hypotf(h->x - h->x0, h->y - h->y0) > 4) held.moved = true, az_felt(AZ_GRAB);
   held.y = bar.y + bar.h / 2 - h->y;
   if (held.moved && h->phase <= AZ_MOVE) {
-    double by = rate(held.y), across = by * bar.w, to = fmin(fmax(held.at + (h->x - held.x) * by, 0), 1);
+    double by = rate(held.y), across = by * bar.w, to = fmin(fmax(held.at + (h->x - held.x) * by * (here.now.backwards ? -1 : 1), 0), 1);
     held.speed = across < here.now.span * 30 ? 0 : across < .6 ? 1 : 2;
     held.asked |= to != held.at;
     held.at = to;
@@ -115,11 +118,11 @@ static void bar_draw(double at) {
   float m = bar.y + bar.h / 2, wide = usable(n), up = clampf(lift.at, 0, 1);
   for (int k = 0; k < n; k++) {
     float x = x_of(all[k].from, k, n), w = (float)(all[k].to - all[k].from) * wide, high = (k == now ? 8 : 6) + 2 * up;
-    Rect r = {x, m - high / 2, maxf(w, 1), high};
+    Rect r = {here.now.backwards ? x - maxf(w, 1) : x, m - high / 2, maxf(w, 1), high};
     float part = k < now ? 1 : k > now ? 0 : clampf((float)((at - all[k].from) / fmax(all[k].to - all[k].from, 1e-6)), 0, 1);
     if (part < 1) az_fill(r, high / 2, ink(k == now ? .24f : .16f));
     if (part <= 0) continue;
-    az_clip((Rect){x, r.y, w * part, high});
+    az_clip((Rect){here.now.backwards ? x - w * part : x, r.y, w * part, high});
     az_fill(r, high / 2, ink(.92f));
     az_unclip();
   }
@@ -131,25 +134,28 @@ static void bar_draw(double at) {
   Rect over = {bar.x, bar.y, bar.w, bar.h};
   if (!on.wide || held.on || !az_over(over)) return;
   int k = part_under(on.px, all, n);                           // under a mouse a chapter says its name
-  az_tip((Rect){x_of(all[k].from, k, n), bar.y, maxf((float)(all[k].to - all[k].from) * wide, 1), bar.h}, kept(all[k].title));
+  float from = x_of(all[k].from, k, n), w = maxf((float)(all[k].to - all[k].from) * wide, 1);
+  az_tip((Rect){here.now.backwards ? from - w : from, bar.y, w, bar.h}, kept(all[k].title));
 }
 void scrubber_draw(float in) {
   if (!here.r || in < .004f) return;
   double at = at_now();
   char text[64];
-  if (on.wide) {
-    float room = on.w - panel_covers(), w = minf(room - 32, 880), y = on.h - 36 + (1 - in) * 48;
-    Rect r = {roundf((room - w) / 2), roundf(y), w, 32};
-    pane(r, 16, .8f);
-    float side = w > 620 ? 160 : 96;
-    bar = (Rect){r.x + 16 + side + 16, r.y + 1, w - 32 - side - 128 - 32, 30};
+  float room = on.w - on.left - on.right - panel_covers();
+  if (flat()) {
+    float high = on.wide ? 32 : 48, w = minf(room - 32, 880), y = (on.wide ? on.h - 36 : on.h - maxf(on.foot, 8) - high - 2) + (1 - in) * (high + on.foot + 24), m = y + high / 2 + 4.5f;
+    Rect r = {roundf(on.left + (room - w) / 2), roundf(y), w, high};
+    az_hot(r, H_COLORS, 0, NULL);
+    pane(r, high / 2, on.wide ? .8f : .55f);
+    float side = w > 620 ? 160 : w > 440 ? 96 : 0, before = 16 + side + (side > 0 ? 16 : 6);   // where there is little room the chapter's name makes way
+    bar = (Rect){r.x + before, r.y + high / 2 - 15, w - before - 128 - 16, 30};
     where(text, sizeof text, at);
-    az_text(r.x + 16, r.y + 20.5f, held.on && held.moved ? SPEEDS[held.speed] : heading_at(at), within((TextStyle){.size = 12.5f, .weight = 520, .color = ink(.9f)}, side));
-    az_text(r.x + w - 16, r.y + 20.5f, text, numbers(at_right((TextStyle){.size = 12.5f, .weight = 470, .color = ink(.6f)})));
+    if (side > 0) az_text(r.x + 16, m, held.on && held.moved ? SPEEDS[held.speed] : heading_at(at), within((TextStyle){.size = 12.5f, .weight = 520, .color = ink(.9f)}, side));
+    az_text(r.x + w - 16, m, text, numbers(at_right((TextStyle){.size = 12.5f, .weight = 470, .color = ink(.6f)})));
     return bar_draw(at);
   }
-  float w = minf(on.w - on.left - on.right - 28, 560), high = 96, y = on.h - maxf(on.foot, 8) - high - 2 + (1 - in) * (high + on.foot + 24);
-  Rect r = {roundf((on.w - w) / 2), roundf(y), w, high};
+  float w = minf(room - 28, 560), high = 96, y = on.h - maxf(on.foot, 8) - high - 2 + (1 - in) * (high + on.foot + 24);
+  Rect r = {roundf(on.left + (room - w) / 2), roundf(y), w, high};
   az_hot(r, H_COLORS, 0, NULL);                                 // nothing under it is touched
   pane(r, 28, .55f);
   bar = (Rect){r.x + 20, r.y + 56, w - 40, 30};

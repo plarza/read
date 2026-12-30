@@ -1,6 +1,5 @@
 // The iPhone's and the iPad's app: one window with one view in it, and what only the system can do.
 #import "host.h"
-#import <AVFoundation/AVFoundation.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <dlfcn.h>
@@ -139,9 +138,9 @@ void app_do(UiWish wish, NSString *text, CGRect r) {
     return over(p, r);
   }
   case UI_PICK_COVER: {
-    PHPickerConfiguration *c = [PHPickerConfiguration new];
-    c.filter = PHPickerFilter.imagesFilter;
-    PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:c];
+    PHPickerConfiguration *c = [app_late(@"PhotosUI", @"PHPickerConfiguration") new];
+    c.filter = [app_late(@"PhotosUI", @"PHPickerFilter") imagesFilter];
+    PHPickerViewController *p = [[app_late(@"PhotosUI", @"PHPickerViewController") alloc] initWithConfiguration:c];
     p.delegate = shown;
     shown.book = text;
     return over(p, r);
@@ -178,6 +177,8 @@ void app_do(UiWish wish, NSString *text, CGRect r) {
                                   : [step selectionChanged];
   case UI_BARS: return [shown barsShown:text.length > 0];
   case UI_PLAY: return app_play(text, r);
+  case UI_PAUSE: return app_pause(text.length > 0);
+  case UI_SEEK: return app_seek(text.doubleValue);
   }
 }
 

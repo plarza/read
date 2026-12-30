@@ -117,6 +117,8 @@ bool panel_hold(AzHot h);
 AzGrab panel_grab(const AzHand *h);
 bool panel_key(int key, bool command);
 int panel_layers(AzLayer *out, int most);
+float panel_beside(void);                                       // 0 to 1: how far its card has come beside the page; 0 on a phone
+float panel_top(void);
 float panel_covers(void);                                       // so much of the screen's right side its card takes just now, as it comes and goes: the page may make way. 0 on a phone
 uint64_t panel_which(int what, int n);
 AzValue panel_value(int what, int n);
@@ -142,6 +144,7 @@ AzValue settings_value(int what, int n);
 void settings_typed(const char *id, const char *text, bool done);
 
 void say(const char *text);
+const char *well_set(const char *text);                         // what comes from below with a typewriter’s apostrophes, with a printer’s; kept until the next frame
 
 // ---- a question over everything, or something that has to be said (ui.c). A step back, or a click beside it, is no
 typedef struct {

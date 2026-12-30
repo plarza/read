@@ -22,7 +22,10 @@ void app_tell(void (^what)(void));      // with the lock, and a frame after it
 bool app_command(const char *name);
 void app_add(NSArray<NSURL *> *files, bool open);
 void app_opened(NSURL *url);                        // from another app: a book, or an address of ours
+Class app_late(NSString *framework, NSString *name); // a class of something that is only loaded once it is asked for: at launch nothing of it is there
 CGRect app_place(CGRect r);                         // the interface's points as the view's
 void app_do(UiWish wish, NSString *text, CGRect r); // each host's own; on the main thread
-void app_play(NSString *file, CGRect r);            // a sound or a film out of a book, over the page where it stands; "" takes it away
+void app_play(NSString *file, CGRect r);            // a film out of a book, over the page where it stands; r empty: a sound, only heard. "" ends it
+void app_pause(bool rests);                         // the sound
+void app_seek(double to);
 id app_translation(NSString *text);                 // the system's view controller for it, or nil: it has none

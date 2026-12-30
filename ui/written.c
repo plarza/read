@@ -34,6 +34,23 @@ static int lines_in(CTTypesetterRef setter, CFIndex all, float w, int most) {   
   }
   return n;
 }
+static bool may_go(UniChar c) { return c <= ' ' || c == '.' || c == ',' || c == ';' || c == ':' || c == '-' || c == 0xa0 || (c >= 0x2013 && c <= 0x2015) || c == 0x2026; }   // before an …
+// The last line of several, with more after it: it ends after a word, unless that would leave half of it empty. NULL: it would.
+static CTLineRef cut_at_word(CTTypesetterRef setter, CFAttributedStringRef a, CFAttributedStringRef end, double dots, CFIndex from, float w) {
+  CFIndex n = CTTypesetterSuggestLineBreak(setter, from, w - dots);
+  CFStringRef words = CFAttributedStringGetString(a);
+  while (n > 0 && may_go(CFStringGetCharacterAtIndex(words, from + n - 1))) n--;
+  if (n <= 0) return NULL;
+  CFAttributedStringRef part = CFAttributedStringCreateWithSubstring(NULL, a, CFRangeMake(from, n));
+  CFMutableAttributedStringRef whole = CFAttributedStringCreateMutableCopy(NULL, 0, part);
+  CFAttributedStringReplaceAttributedString(whole, CFRangeMake(n, 0), end);
+  CTLineRef line = CTLineCreateWithAttributedString(whole);
+  CFRelease(part), CFRelease(whole);
+  double wide = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+  if (wide >= w * .5 && wide <= w + .5) return line;
+  CFRelease(line);
+  return NULL;
+}
 static Set *set_lines(const char *text, size_t bytes, float room, const Written *how, float weight) {
   float w = room;
   CTFontRef font = read_face_font(how->face, how->size, weight);
@@ -71,7 +88,8 @@ static Set *set_lines(const char *text, size_t bytes, float room, const Written 
       const void *k[] = {kCTFontAttributeName, CFSTR("lit")}, *v[] = {font, kCFBooleanTrue};   // cut off within what is marked, … is marked too
       CFDictionaryRef as = CFDictionaryCreate(NULL, k, v, lit_end == all && lit_end > lit ? 2 : 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
       CFAttributedStringRef end = CFAttributedStringCreate(NULL, dots, as);
-      CTLineRef token = CTLineCreateWithAttributedString(end), cut = CTLineCreateTruncatedLine(rest, w, kCTLineTruncationEnd, token);
+      CTLineRef token = CTLineCreateWithAttributedString(end), cut = cut_at_word(setter, a, end, CTLineGetTypographicBounds(token, NULL, NULL, NULL), from, w);
+      if (!cut) cut = CTLineCreateTruncatedLine(rest, w, kCTLineTruncationEnd, token);
       lines[count] = cut ? cut : CFRetain(rest);
       CFRelease(rest), CFRelease(as), CFRelease(end), CFRelease(token);
     } else lines[count] = CTTypesetterCreateLine(setter, CFRangeMake(from, next - from));

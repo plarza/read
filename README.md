@@ -46,7 +46,8 @@ All of it is C on what macOS and iOS bring, with a little Objective-C where the 
 Needs Xcode 27 and [mise](https://mise.jdx.dev), which brings the pinned tools. `mise tasks` lists every task.
 
 ```sh
-mise run test                    # all of it: the core and the interface under the sanitizers, and the app in the simulator
+mise run test                    # the core and the interface under the sanitizers, and the app in the simulator
+mise run test:slow               # what takes minutes: threads, the Kindle, random things, every size, the Mac app
 mise run pictures                # every screen, light and dark, into build/pictures
 mise run bench                   # what a frame costs, on 256 invented books
 tests/ui/run.sh do "open 0; wait 1; do contents" OUT.png pad dark   # any screen by a script; run.sh says what else it does

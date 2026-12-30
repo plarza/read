@@ -1,6 +1,7 @@
 // What comes over the page while a book is read: its contents and marks, the search in it, and how it is set. On a phone a sheet that goes with the finger, in a
 // window and on an iPad a card at the right side, so that the page stays in sight and changes under the eye.
 #include "panels_inside.h"
+#include "reader_inside.h"
 
 static AzSheet sheet;                                         // `in`: 0 away, 1 there, for the card too
 static Panel now_, seen;                                      // the one that is open; the one that is drawn, also on its way out
@@ -15,25 +16,29 @@ uint64_t book_number(void) { return reading() ? aza_hash(aza_str(read_open_id(re
 float row_type(void) { return on.wide ? 14.5f : 17; }
 float card_head(void) { return beside() ? 16 : 26; }          // clear of the handle on a phone
 
-static float place_wide(void) { return beside() ? fminf(WIDE, on.w - 64) : on.w - 2 * INSET; }
+static float place_wide(void) { return beside() ? fminf(WIDE, fmaxf(on.w * .42f, 320)) : on.w - 2 * INSET; }
 static float most_high(void) { return on.h - on.top - (on.wide ? 56 : beside() ? 60 : 12) - (beside() ? fmaxf(on.foot, 16) : INSET); }
 static float its_high(void) {                                 // as high as what is on it, within reason
   float w = place_wide(), most = most_high(), least = beside() ? 384 : on.h * .56f;
-  if (seen == PANEL_LOOK) return fminf(looks_high(w), beside() ? most : fminf(fmaxf(least, 340), most));   // on a phone the page above it is what it is about
+  if (seen == PANEL_LOOK) return beside() ? fminf(looks_high(w), most) : fminf(fmaxf(looks_cut(w, fmaxf(least, 340)), on.foot + 104), most);   // on a phone the page above it is what it is about
   if (seen == PANEL_FIND && !beside()) return most;           // half of it is under the keyboard
   return fminf(fmaxf(seen == PANEL_CONTENTS ? contents_high(w) + (beside() ? 0 : on.foot) : find_high(), least), most);
 }
+float panel_top(void) { return on.top + (on.wide ? 56 : 60); }
 static Rect place(void) {
   float in = az_still && !sheet.held ? sheet.in.at > 0 : sheet.in.at;   // with less motion it is there, and fades
   float w = place_wide(), high = fminf(tall.at, most_high());
-  if (beside()) return (Rect){on.w - (w + 16 + on.right) * in, on.top + (on.wide ? 56 : 60), w, high};
+  if (beside()) return (Rect){on.w - (w + 16 + on.right) * in, panel_top(), w, high};
   return (Rect){INSET, on.h - (high + INSET) * in, w, high};
 }
+float panel_beside(void) { return seen && beside() ? clampf(sheet.in.at, 0, 1) : 0; }
 float panel_covers(void) { return seen && beside() ? (place_wide() + 16 + on.right) * clampf(sheet.in.at, 0, 1) : 0; }
 
 void panel_open(Panel p) {
   if (!p || !reader_is_open() || !reading()) return;
   az_hand_ends();
+  marking_end();
+  note_close();
   az_choices_close();
   if (now_ != p) {
     if (now_) az_type_end();
@@ -199,12 +204,13 @@ void tabs(Rect r, const char *const *names, int n, int on_, Spring *at, float al
   if (!on.dark) az_shadow((Rect){thumb.x, thumb.y + 1, thumb.w, thumb.h}, thumb.h / 2, 5, fade(BLACK, .14f * alpha));
   az_fill(thumb, thumb.h / 2, on.dark ? fade(WHITE, .17f * alpha) : fade(WHITE, alpha));   // raised in the dark too: lighter than its track, not a hole in it
   if (az_over(thumb)) az_fill(thumb, thumb.h / 2, fade(role(INK), .05f * alpha));
+  float size = on.wide ? 13 : 14.5f;                          // all of them as large as the longest can be
+  for (int i = 0; i < n; i++)
+    while (size > 11 && az_text_width(names[i], (TextStyle){.size = size, .weight = 640}) > wide - 10) size -= .5f;
   for (int i = 0; i < n; i++) {
     Rect t = {r.x + 3 + (float)i * wide, r.y, wide, r.h};
     float is_on = clampf(1 - fabsf(at->at - (float)i), 0, 1);
-    TextStyle s = within(in_middle(type(on.wide ? 13 : 14.5f, i == on_ ? 640 : 500, INK)), wide - 10);
-    float room = wide - 10;
-    while (s.size > 11 && az_text_width(names[i], (TextStyle){.size = s.size, .weight = s.weight}) > room) s.size -= .5f;
+    TextStyle s = within(in_middle(type(size, i == on_ ? 640 : 500, INK)), wide - 10);
     s.color.a *= (.62f + .38f * is_on) * (1 - .35f * az_press(what, i)) * alpha;
     if (i != on_ && az_over(t)) s.color.a = fmaxf(s.color.a, .85f * alpha);
     az_text(t.x + t.w / 2, r.y + r.h / 2 + s.size * .35f, names[i], s);

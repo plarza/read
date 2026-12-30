@@ -37,6 +37,7 @@ void find_end(void);
 
 void looks_open(void);
 float looks_high(float wide);                                   // all of it
+float looks_cut(float wide, float about);                       // about so much of it: its last row is seen to go on
 bool looks_step(float dt);
 void looks_draw(Rect card, float alpha);
 void looks_act(AzHot h, float x);

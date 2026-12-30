@@ -31,6 +31,7 @@ static void pick(NSArray<UTType *> *types, BOOL several, void (^then)(NSArray<NS
             }];
 }
 void app_do(UiWish wish, NSString *text, CGRect r) {
+  if (app_testing && wish != UI_BARS && wish < UI_PLAY) return; // nobody has asked for it: no panel, nothing in his hand or on his clipboard. What plays is mute (app_play)
   CGRect at = app_place(r);
   if (CGRectIsEmpty(at)) at = CGRectMake(NSMidX(app_shown.bounds), NSMidY(app_shown.bounds), 1, 1);
   switch (wish) {
@@ -38,7 +39,7 @@ void app_do(UiWish wish, NSString *text, CGRect r) {
   case UI_PICK_COVER: return pick(@[UTTypeImage], NO, ^(NSArray<NSURL *> *all) { app_tell(^{ ui_cover(text.UTF8String, all[0].fileSystemRepresentation); }); });
   case UI_OPEN_URL: {
     NSURL *u = [NSURL URLWithString:text];
-    if (u && !app_testing) [NSWorkspace.sharedWorkspace openURL:u];
+    if (u) [NSWorkspace.sharedWorkspace openURL:u];
     return;
   }
   case UI_COPY: [NSPasteboard.generalPasteboard clearContents], [NSPasteboard.generalPasteboard setString:text forType:NSPasteboardTypeString]; return;
@@ -61,6 +62,8 @@ void app_do(UiWish wish, NSString *text, CGRect r) {
   case UI_BARS: return lit();   // the window has none, but this is said also when the light changes
   case UI_SIGN_IN_PAGE: return; // the code is drawn in the window
   case UI_PLAY: return app_play(text, r);
+  case UI_PAUSE: return app_pause(text.length > 0);
+  case UI_SEEK: return app_seek(text.doubleValue);
   }
 }
 
@@ -145,7 +148,6 @@ void app_rests(void) { app_keep_size(window.backingScaleFactor, 0, 0, 0, 0); }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)n {
   az_tell("launching");
-  NSApp.mainMenu = menus();
   window = [[NSWindow alloc]
       initWithContentRect:NSMakeRect(0, 0, 1180, 820)
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
@@ -173,6 +175,8 @@ void app_rests(void) { app_keep_size(window.backingScaleFactor, 0, 0, 0, 0); }
     window.alphaValue = 0, window.ignoresMouseEvents = YES, [window orderFront:nil]; // never seen, and takes no clicks
   else
     [window makeKeyAndOrderFront:nil];
+  NSApp.mainMenu = menus(); // after the window: nobody reads them sooner
+  [NSApp addWindowsItem:window title:window.title filename:NO];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
   [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0 context:NULL];
@@ -229,6 +233,7 @@ void app_rests(void) { app_keep_size(window.backingScaleFactor, 0, 0, 0, 0); }
 int main(void) {
   @autoreleasepool {
     app_begin(false);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ CGMainDisplayID(); }); // the window server's part of an app takes a while to answer, and it is asked now
     NSApplication *a = NSApplication.sharedApplication;
     static App *app;
     a.delegate = app = [App new];

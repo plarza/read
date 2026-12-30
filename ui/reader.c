@@ -42,9 +42,11 @@ Color paper_color(float a) { return of(here.paper.page, a); }
 void percent(char out[8], double progress) { snprintf(out, 8, "%d%%", (int)lround((progress >= .0005 && progress < .01 ? .01 : progress) * 100)); }   // begun is 1%, never 0
 
 void pane(Rect r, float radius, float solid) {
+  Color c = paper_color(1), i = ink(1);
+  float up = here.paper.dark ? .11f : 0;                       // on black paper black glass would have no edge: it is raised a little
   az_shadow((Rect){r.x, r.y + 5, r.w, r.h}, radius, 16, fade(BLACK, here.paper.dark ? .30f : .12f));
   az_behind(r);
-  az_glass(r, radius, (Glass){.kind = here.paper.dark ? GLASS_DARK : GLASS_LIGHT, .tint = paper_color(solid)});
+  az_glass(r, radius, (Glass){.kind = here.paper.dark ? GLASS_DARK : GLASS_LIGHT, .tint = {mixf(c.r, i.r, up), mixf(c.g, i.g, up), mixf(c.b, i.b, up), solid}});
   az_stroke(r, radius, .5f, ink(.10f));
 }
 
@@ -365,7 +367,7 @@ static float pill(float in, float y, const char *text, const char *more, AzIcon 
   float words = az_text_width(text, t) + (more ? az_text_width(more, u) + 7 : 0), w = words + (shines ? 72 : 58);
   y += (1 - in) * (on.h - y + 24);
   float small = high * .03f * az_sprung(what, 0);
-  Rect r = {roundf((on.w - w) / 2), roundf(y), w, high}, drawn = {r.x + small, r.y + small, r.w - small * 2, r.h - small * 2};
+  Rect r = {roundf((on.w - panel_covers() - w) / 2), roundf(y), w, high}, drawn = {r.x + small, r.y + small, r.w - small * 2, r.h - small * 2};
   pane(drawn, high / 2, .45f);
   float lit = maxf(az_over(r) ? .05f : 0, .10f * az_press(what, 0)), m = r.y + high / 2, x = r.x + (shines ? 12 : 16);
   if (lit > .002f) az_fill(drawn, high / 2, ink(lit));
@@ -397,20 +399,24 @@ static void unopened_draw(float a) {
 
 // ---- all of it, as it lies when it is open
 
+static float back_by(void);
 static void page_draw(float a) {
-  float c = on.wide ? 0 : clampf(here.controls.at, 0, 1), near = 1 - ease(here.now.scroll ? scroll_zoom() : closer.z, 1, 1.12f);
+  float near = 1 - ease(here.now.scroll ? scroll_zoom() : closer.z, 1, 1.12f);
   az_hot((Rect){0, 0, on.w, on.h}, H_PAGE, 0, on.wide ? NULL : "Page");   // a mouse has the bar without it
   if (here.now.scroll) scroll_draw(a);
   else pages_draw(a);
-  if (c == 0 && rests()) notes_say();
-  lines_draw(a * near * (1 - (on.wide ? clampf(here.controls.at * 2, 0, 1) : c)));
-  if (!on.wide || here.controls.at < .5f) ribbon_draw(a * near);
+  if (back_by() < .001f && rests()) notes_say();
+  lines_draw(a * near * (on.wide ? maxf(1 - clampf(here.controls.at * 2, 0, 1), back_by()) : 1));
+  if (!on.wide || here.controls.at < .5f || back_by() > .5f) ribbon_draw(a * near);
 }
-static float back_by(void) { return on.wide || !here.r ? 0 : clampf(here.controls.at, 0, 1); }
-static Rect stepped(float c, float *k) {                       // where the screen is while the controls are there: between the bar and the slider, all of its text seen
-  float top = bar_middle() + 32, foot = on.h - maxf(on.foot, 8) - scrubber_high() - 4, text = here.page.y + here.page.h;
-  *k = mixf(1, clampf((foot - top) / text, .25f, 1), c);
-  return (Rect){on.w * (1 - *k) / 2, top * c, on.w * *k, on.h * *k};
+static float back_by(void) { return here.r ? maxf(on.wide ? 0 : clampf(here.controls.at, 0, 1), panel_beside()) : 0; }
+// Where the screen is while the controls are there: between the bar and the slider, all of it seen. And while a card is open beside it, in the room that leaves: nothing one looks for,
+// or changes, is ever under it.
+static Rect stepped(float c, float *k) {
+  float room = on.w - on.left - on.right - panel_covers(), top = on.wide ? 0 : bar_middle() + 32, foot = on.wide ? on.h : on.h - maxf(on.foot, 8) - scrubber_high() - 12;
+  float whole = clampf(minf((foot - top) / on.h, (room - (panel_covers() > 0 ? 32 : 0)) / on.w), .25f, 1), x = on.left + (room - on.w * whole) / 2, y = mixf((top + foot - on.h * whole) / 2, panel_top(), panel_beside());
+  *k = mixf(1, whole, c);
+  return (Rect){x * c, y * c, on.w * *k, on.h * *k};
 }
 Rect as_seen(Rect r) {
   float k;
@@ -430,7 +436,7 @@ static void open_draw(float a) {
   float c = back_by(), k;
   if (c <= .001f) return whole_draw(on.w, on.h, a);
   Rect to = stepped(c, &k);                                    // whole, and nothing on it is covered
-  float round = 46 * minf(c * 4, 1) * k;
+  float round = (on.wide ? 20 : 46) * minf(c * 4, 1) * k;
   ground_draw(c, c * 4);
   az_shadow((Rect){to.x, to.y + 8, to.w, to.h}, round, 24, fade(BLACK, (here.paper.dark ? .4f : .14f) * c));
   int card = az_card_begin();
@@ -440,7 +446,7 @@ static void open_draw(float a) {
 }
 static void over_draw(void) {
   if (!here.r) return;
-  float c = clampf(here.controls.at, 0, 1), foot = on.h - (on.wide ? 4 : on.foot + 2), over = foot - (scrubber_high() + 10) * c;
+  float c = clampf(here.controls.at, 0, 1), foot = on.h - (on.wide ? 4 : on.foot + 2), over = foot - (scrubber_high() + (on.wide ? 10 : 22)) * c;   // well within the page that stepped back
   marking_say();
   marking_draw();
   bar_draw(here.controls.at);
@@ -670,7 +676,8 @@ AzGrab reader_grab(const AzHand *h) {
   if (what == H_FLIES) return take_card;
   if (picture_open()) return what == H_PICTURE ? take_picture : NULL;
   if (what == H_SCRUB) return take_scrubber;
-  if (what != H_PAGE && what != H_LINK) return NULL;
+  if (what == H_SOUND) return note_open() ? NULL : sound_hand;
+  if (what != H_PAGE && what != H_LINK && what != H_THING) return NULL;
   return note_open() ? NULL : take_page;
 }
 bool reader_hold(AzHot h) {
@@ -681,7 +688,7 @@ bool reader_hold(AzHot h) {
 bool reader_wheel(const AzHot *h, AzWheel how, float dx, float dy) {
   if (!reading() || !rests()) return false;
   if (picture_open()) return picture_nudge(-dx, -dy), true;
-  if (h->what != H_PAGE && h->what != H_LINK) return false;
+  if (h->what != H_PAGE && h->what != H_LINK && h->what != H_THING && h->what != H_SOUND) return false;
   if (marks_shown() && (dx || dy)) marking_end();
   if (here.now.scroll) return scroll_wheel(how, dx, dy);
   pages_wheel(how, dx, dy);
@@ -696,7 +703,7 @@ void reader_pinch(AzPhase phase, float scale, float x, float y) {
   }
   if (here.pdf) {
     if (here.now.scroll) scroll_pinch(phase, scale, x, y);
-    else if (!pages_move()) closer_pinch(&closer, pages_bounds(), phase, scale, x, y);
+    else closer_pinch(&closer, pages_bounds(), phase, scale, x, y);   // also one that is still on its way
     return;
   }
   static int steps;                                            // a book's words grow under two fingers, a size at a time
@@ -759,6 +766,8 @@ void reader_act(AzHot h, float x, float y) {
     break;
   case H_PAGE: reader_controls(here.controls.to <= 0); break;  // a screen reader's
   case H_LINK: notes_link(h.n); break;
+  case H_THING:
+  case H_SOUND: notes_thing(h.n); break;
   case H_TINT:
   case H_MARK_OUT:
   case H_COPY:
@@ -784,6 +793,12 @@ int reader_layers(AzLayer *out, int most) {
 
 AzValue reader_value(int what, int n) {
   if (what == H_SCRUB && here.r) return scrubber_value();
+  if (what == H_PAGE) {                                        // of a screen reader, for whom nothing is a middle
+    AzValue v = {};
+    az_copy_text(v.text, sizeof v.text, here.controls.to > 0 ? "Hides the controls" : "Shows the controls");
+    return v;
+  }
+  if (what == H_SOUND) return sound_value();
   if (what == H_BOOKMARK) return (AzValue){.kind = AZ_SWITCH, .on = here.now.bookmarked};
   (void)n;
   return (AzValue){};
@@ -791,4 +806,5 @@ AzValue reader_value(int what, int n) {
 void reader_nudge(int what, int n, int by) {
   (void)n;
   if (what == H_SCRUB && here.r) turns(by > 0 ? 1 : -1);
+  if (what == H_SOUND) sound_nudge(by);
 }

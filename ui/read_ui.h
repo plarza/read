@@ -13,7 +13,10 @@ typedef enum {
   UI_FELT,                // in the hand: "tick", "grab", "done", "no"
   UI_BARS,                // "" hides the status bar and the home line, "1" shows them
   UI_SIGN_IN_PAGE,        // a Mac: nothing to do, the QR code is drawn here; a phone: opens the aza app
-  UI_PLAY,                // a sound or a film: text is its file; at `r`, "" stops it
+  UI_PLAY,                // a sound or a film: text is its file, "" stops it. A film stands at `r`, with the system's own controls, and is told again when that moves; a sound is only heard, `r` is
+                          // empty, and the page draws it: tell ui_playing how far it is
+  UI_PAUSE,               // a sound: "1" it rests, "" it goes on
+  UI_SEEK,                // a sound: text is the second it goes on from
 } UiWish;
 typedef struct { void (*wish)(UiWish wish, const char *text, Rect r); } UiHost;
 
@@ -27,6 +30,7 @@ void ui_cover(const char *book, const char *path);
 bool ui_url(const char *url);                                   // network-aza-read://…, or the aza app's answer
 bool ui_command(const char *name);                              // from the menus of a Mac and an iPad's keys: "find" "add" "library" "settings" "bigger" "smaller" "actual" "bookmark" "contents"; false: it can't be now
 bool ui_can(const char *name);                                  // for greying it
+void ui_playing(double at, double length, bool going);          // a sound, in seconds: as it begins or stops, once it is known how long it is, after a jump, and four times a second meanwhile. At its end: at == length, not going
 void ui_leaves(void);                                           // to the background
 void ui_warned(void);                                           // memory
 void ui_close(void);

@@ -208,7 +208,7 @@ int order_current(void) {
   seen = edition, best = -1;
   for (int32_t i = 0; i < mine->count; i++) {
     const ReadBook *b = mine->books + i;
-    if (b->started && !b->finished && (best < 0 || last_read(b) > last_read(mine->books + best))) best = i;
+    if (b->started && !b->finished && (best < 0 || last_read(b) >= last_read(mine->books + best))) best = i;   // of two at the same moment the one that sorts first
   }
   return best;
 }

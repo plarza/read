@@ -132,3 +132,42 @@ static void a_kept_cover_is_there_in_its_first_frame(void) {
   look();
   SO(all_printed());
 }
+
+static bool says(const char *words) {                           // the settings and the questions are drawn, not touched: what is drawn is looked for by its letters
+  AzRect r;
+  return named(words, &r);
+}
+// Signed out elsewhere the library itself says so, and a touch on that begins signing in; then whose account it is is asked, and nothing is signed in unasked.
+static void signing_in_goes_to_its_end(void) {
+  the_library();
+  pretend(library_, "away"), go(.5);
+  SO(press("This device was signed out in the aza app")); go(1);
+  pretend(library_, "asking"), go(1);
+  if (windowed) SO(says("QR code to sign in to Read"));
+  pretend(library_, "whose"), go(1);
+  SO(says("No")); SO(press("Yes, sign in")); go(1);
+  SO(!there("Yes, sign in"));
+  pretend(library_, "in"), pretend(library_, "synced"), go(1);
+  SO(!there("This device was signed out in the aza app"));
+  pretend(library_, "full"), go(.5); SO(there("Your aza account is full."));
+  pretend(library_, "newer"), go(.5); SO(there("Another device has a newer Read."));
+  pretend(library_, "synced"), go(.5); SO(!there("Another device has a newer Read."));
+  // One that comes to nothing says why, and leaves the library as it was.
+  pretend(library_, "out"), go(.5);
+  az_lock(), settings_open("account"), az_unlock(), go(1);
+  pretend(library_, "asking"), go(1), pretend(library_, "failed"), go(1);
+  SO(press("OK")); go(1);
+  SO(there("Sort"));
+  // And the next time it is begun anew, whatever went wrong the last time.
+  az_lock(), settings_open("account"), az_unlock(), go(1);
+  pretend(library_, "out"), go(1), pretend(library_, "asking"), go(1), pretend(library_, "whose"), go(1);
+  SO(there("Yes, sign in")); SO(press("No")); go(1); SO(!there("Yes, sign in"));
+}
+// The settings keep clear of an island and of long rows, and there is a way out of them wherever there is room for one.
+static void settings_stand_where_they_are_read(void) {
+  the_library();
+  az_lock(), ui_command("settings"), az_unlock(), go(1);
+  AzRect row, out;
+  SO(named("Sign in with aza", &row) && row.w <= 592 && row.x >= safe().x);
+  if (W >= 700) SO(named("Close", &out) && out.w >= 36), press("Close"), go(1), SO(!there("Sign in with aza"));
+}

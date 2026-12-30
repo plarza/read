@@ -10,6 +10,7 @@
 #include "robot.h"
 #undef Rect
 #include "invented.h"
+void pretend(ReadLibrary *l, const char *what);                 // pretend.c
 
 #define dev the_device
 #define gpu the_gpu
@@ -41,7 +42,7 @@ static void lived_in(ReadLibrary *l) { // some read, some marked, some on shelve
   const ReadShelves *s = read_library(l);
   char winter[37] = "", lend[37] = "";
   read_add_shelf(l, "Winter", NULL, winter), read_add_shelf(l, "To lend", NULL, lend);
-  for (int i = 0; i < made_count; i++) {
+  for (int i = 0; i < MIN(made_count, 256); i++) {
     const ReadBook *b = NULL;
     for (int k = 0; k < s->count; k++)
       if (!strcmp(s->books[k].title, made_title(i))) b = s->books + k;
@@ -68,21 +69,28 @@ static void lived_in(ReadLibrary *l) { // some read, some marked, some on shelve
   }
   aza_snap_drop(s);
 }
-// Made once for each number of books, and copied for each run, which takes nothing: they are the same bytes.
+// Made once for each number of books, and copied for each run, which takes nothing: they are the same bytes. Those of a number under 24 are the first few of the invented ones, with
+// nothing done to them yet; over 256 the rest are small.
+static bool oddly;                                              // the books are those that aren't as books are
 static void library_open(void) {
-  NSString *made = [NSString stringWithFormat:@"%s/library-%d", getenv("MADE") ?: "build/invented", made_count], *mine = [work stringByAppendingString:@"-library"];
+  int n = oddly ? made_odd_count : made_count;
+  NSString *made = [NSString stringWithFormat:@"%s/library-%s%d", getenv("MADE") ?: "build/invented", oddly ? "odd-" : "", n], *mine = [work stringByAppendingString:@"-library"];
   if (![NSFileManager.defaultManager fileExistsAtPath:made]) {
     NSString *half = [made stringByAppendingFormat:@".%d", getpid()];
     ReadLibrary *l = library_at(half);
     static const char *const others[] = {"novel.epub", "german.epub", "japanese.epub", "arabic.epub", "mixed.epub", "large.pdf"};
-    adding = made_count;
-    for (int i = 0; i < made_count; i++) read_add(l, made_book(i), added, (void *)made_title(i));
-    for (int i = 0; i < 6; i++) {
+    adding = n;
+    for (int i = 0; i < n; i++) @autoreleasepool {
+      const char *f = oddly ? made_odd(i) : i < 256 ? made_book(i) : made_small(i);
+      read_add(l, f, added, (void *)f);
+    }
+    for (int i = 0; !oddly && n >= 24 && i < 6; i++) {
       NSString *f = [NSString stringWithFormat:@"%s/%s", getenv("BOOKS") ?: ".build/books", others[i]];
       if ([NSFileManager.defaultManager fileExistsAtPath:f]) adding++, read_add(l, strdup(f.UTF8String), added, (void *)others[i]);
     }
-    for (int i = 0; adding > 0 && i < 6000; i++) usleep(10000);
-    lived_in(l), read_library_flush(l, 4096), read_library_close(l);
+    for (int i = 0; adding > 0 && i < 24000; i++) usleep(10000);
+    if (!oddly && n >= 24) lived_in(l);
+    read_library_flush(l, 4096), read_library_close(l);
     rename(half.UTF8String, made.UTF8String), rename([half stringByAppendingString:@"-caches"].UTF8String, [made stringByAppendingString:@"-caches"].UTF8String);
   }
   clonefile(made.UTF8String, mine.UTF8String, 0), clonefile([made stringByAppendingString:@"-caches"].UTF8String, [mine stringByAppendingString:@"-caches"].UTF8String, 0);
@@ -96,7 +104,13 @@ static void library_away(void) {
 // ---- the screen
 
 static void wish(UiWish w, const char *text, AzRect r) {
-  static const char *const names[] = {"pick books", "pick a cover", "open", "copy", "share", "look up", "translate", "felt", "bars", "sign in", "play"};
+  static const char *const names[] = {"pick books", "pick a cover", "open", "copy", "share", "look up", "translate", "felt", "bars", "sign in", "play", "pause", "seek"};
+  static double began, at;                                       // a sound of three minutes, that nobody hears
+  static bool going;
+  if (w == UI_PLAY) at = 0, going = *text && r.w <= 0, began = now;
+  if (w == UI_PAUSE) at += going ? now - began : 0, going = !*text, began = now;
+  if (w == UI_SEEK) at = atof(text), began = now;
+  if ((w == UI_PLAY && going) || w == UI_PAUSE || w == UI_SEEK) ui_playing(at, 184, going);
   if (!quiet && w != UI_FELT && w != UI_BARS) printf("  wish: %s \"%s\" at %.0f %.0f %.0f x %.0f\n", names[w], text ?: "", r.x, r.y, r.w, r.h);
 }
 // Settings of its own for each run and each screen: several runs go on at once.
@@ -125,7 +139,7 @@ static void again(void) { // the app is closed and opened again
   az_lock(), app = ui_open(library_, (UiHost){wish}, windowed, false), az_unlock();
 }
 static AzRect safe(void) {
-  return windowed ? (AzRect){0, 0, W, H} : H < 600 ? (AzRect){62, 0, W - 124, H - 21} : W < 600 ? (AzRect){0, 59, W, H - 93} : (AzRect){0, 24, W, H - 44};
+  return windowed ? (AzRect){0, 0, W, H} : H < 600 ? (AzRect){62, 0, W - 124, H - 21} : W < 600 ? (AzRect){0, 177 / K, W, H - 279 / K} : (AzRect){0, 24, W, H - 44};
 }
 static AzOut frame(void) { // with the lock held
   az_begin(W, H, K, now);
@@ -348,6 +362,32 @@ static void act(NSString *script) {
         if (!did) printf("  %s can't be now\n", words.UTF8String);
       } else if ([what isEqual:@"dark"])
         locked(^{ ui_dark(v[0] > 0); });
+      else if ([what isEqual:@"account"])
+        for (NSString *how in [words componentsSeparatedByString:@" "]) pretend(library_, how.UTF8String);
+      else if ([what isEqual:@"welcome"])
+        locked(^{ ui_welcome(); });
+      else if ([what isEqual:@"url"])
+        locked(^{ if (!ui_url(words.UTF8String)) printf("  %s isn't ours\n", words.UTF8String); });
+      else if ([what isEqual:@"add"]) {                         // from elsewhere, and opened if it is alone
+        const char *paths[64];
+        int k = 0;
+        for (NSString *f in [words componentsSeparatedByString:@","]) paths[k++] = strdup(f.UTF8String);
+        az_lock(), ui_add(paths, k, true), az_unlock();
+      } else if ([what isEqual:@"cover"]) {                     // of the first there is
+        const ReadShelves *s = read_library(library_);
+        if (s->count) ui_cover(s->books[0].id, words.UTF8String);
+        aza_snap_drop(s);
+      } else if ([what isEqual:@"again"])
+        again();
+      else if ([what isEqual:@"indexed"]) {                     // until the words of all of them are read, and how long that took
+        double from = CACurrentMediaTime();
+        int left = 1;
+        for (; left && CACurrentMediaTime() - from < 32; usleep(4000)) {
+          const ReadShelves *s = read_library(library_);
+          left = s->indexing, aza_snap_drop(s);
+        }
+        printf("  %d left after %.2f s\n", left, CACurrentMediaTime() - from);
+      }
       else if ([what isEqual:@"names"])
         names();
       else if ([what isEqual:@"shot"])
@@ -372,8 +412,9 @@ static bool device(NSString *name, bool dark) {
   for (int i = 0; i < 6; i++)
     if (!strcmp(devices[i].name, name.UTF8String)) return screen(devices[i].wide, devices[i].w, devices[i].h, devices[i].k, dark), true;
   int w, h;
-  if (sscanf(name.UTF8String, "%dx%d", &w, &h) != 2 || w < 200 || h < 200 || w > 4096 || h > 4096) return false;
-  return screen(w >= 600, w, h, w >= 600 ? 2 : 3, dark), true;
+  float k = 0;                                                  // 320x696@3.77: a phone with larger letters
+  if (sscanf(name.UTF8String, "%dx%d@%f", &w, &h, &k) < 2 || w < 200 || h < 200 || w > 4096 || h > 4096) return false;
+  return screen(w >= 600 && !k, w, h, k ?: w >= 600 ? 2 : 3, dark), true;
 }
 static const char *const tour[][2] = {
     {"01-library", ""},
@@ -404,29 +445,30 @@ static int by_size(const void *a, const void *b) {
   double x = *(const double *)a, y = *(const double *)b;
   return (x > y) - (x < y);
 }
-// The GPU slows its clock with so little to do, and others are at it too: so every eighth frame is drawn sixteen times without a rest, and costs what lies between the ends of two,
-// by the quicker ones.
+// The GPU slows its clock with so little to do, and others are at it too: so every eighth frame is drawn sixteen times without a rest, and costs what lies between the ends of
+// two, by the quickest: that one had the GPU to itself. Of the processor it is told what this thread worked, not how long it waited for its turn.
+static double worked(void) { return (double)clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e9; }
 static void bench(const char *name, int n, void (^each)(int i)) {
   enum { BURST = 16, EVERY = 8 };
   static double cpus[1024], gpus[1024];
   id<MTLTexture> t = target(MTLStorageModePrivate);
   int m = 0;
   for (int i = 0; i < n; i++) @autoreleasepool {
-      double from = CACurrentMediaTime();
+      double from = worked();
       az_lock();
       each(i), now += 1 / 120.0, app.step(1 / 120.f, now);
       AzOut o = frame();
-      double cpu = CACurrentMediaTime() - from;
+      double cpu = worked() - from;
       az_unlock();
       int times = i % EVERY == EVERY / 2 ? BURST : 1;
       id<MTLCommandBuffer> all[BURST];
       for (int k = 0; k < times; k++) {
         az_gpu_free(gpu, 1);
-        from = CACurrentMediaTime();
+        from = worked();
         all[k] = [queue commandBuffer];
         az_lock(), az_gpu_draw(gpu, all[k], o, t), az_unlock();
         [all[k] commit];
-        if (!k) cpu += CACurrentMediaTime() - from;
+        if (!k) cpu += worked() - from;
       }
       [all[times - 1] waitUntilCompleted];
       cpus[i] = cpu * 1e3;
@@ -434,7 +476,7 @@ static void bench(const char *name, int n, void (^each)(int i)) {
       double gaps[BURST];
       for (int k = 1; k < BURST; k++) gaps[k - 1] = (all[k].GPUEndTime - all[k - 1].GPUEndTime) * 1e3;
       qsort(gaps, BURST - 1, sizeof *gaps, by_size);
-      gpus[m++] = gaps[BURST / 4];
+      gpus[m++] = gaps[0];
     }
   qsort(cpus, n, sizeof *cpus, by_size), qsort(gpus, m, sizeof *gpus, by_size);
   printf("%-20s cpu %5.2f  p95 %5.2f  max %5.2f    gpu %5.2f  worst %5.2f\n", name, cpus[n / 2], cpus[n * 95 / 100], cpus[n - 1], gpus[m / 2], gpus[m - 1]);
@@ -577,7 +619,7 @@ int main(int argc, char **argv) {
     queue = [dev newCommandQueue];
     int code = 0;
     if ([what isEqual:@"do"] || [what isEqual:@"film"]) {
-      if (a.count < 3) return puts("do \"SCRIPT\" OUT.png [phone|pad|window|WxH] [dark] [many]"), 64;
+      if (a.count < 3) return puts("do \"SCRIPT\" OUT.png [phone|pad|window|WxH|WxH@SCALE] [dark] [many|books=N|odd] [still]"), 64;
       NSArray *rest_ = [a subarrayWithRange:NSMakeRange(3, a.count - 3)];
       int n = 8;
       double each = 1 / 20.;
@@ -588,6 +630,12 @@ int main(int argc, char **argv) {
           dark = true;
         else if ([s isEqual:@"many"])
           made_count = 256;
+        else if ([s isEqual:@"odd"])
+          oddly = true;
+        else if ([s isEqual:@"still"])
+          az_still = true;
+        else if ([s hasPrefix:@"books="])
+          made_count = MIN(MAX([s substringFromIndex:6].intValue, 0), 8192);
         else if (![s isEqual:@"light"] && (isdigit([s characterAtIndex:0]) || [s hasPrefix:@"."]) && ![s containsString:@"x"])
           there ? (each = s.doubleValue) : (n = s.intValue), there = true;
         else

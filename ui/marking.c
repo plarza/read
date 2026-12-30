@@ -62,8 +62,24 @@ static void selected(int from, int to, bool done) {
   put(text, (ReadSpan){from, to}, "", done);
   if (done) az_felt(AZ_TICK);
 }
+static char *copied(int from, int to) {
+  AzaBuf out = {};
+  if (text) text->way->copied(text, (ReadSpan){from, to}, &out);
+  return out.at;
+}
+static void translate(void) { marking_act((AzHot){.what = H_TRANSLATE}); }
+ReadSpan marking_seen(const Stands *s, int32_t length) {
+  const ReadLeaf *l = s->leaf;
+  if (!here.now.scroll) return (ReadSpan){l->span.from, l->span.to < length ? l->span.to : length};
+  float top = maxf(s->y, here.page.y), foot = minf(s->y + l->h * s->scale, here.page.y + here.page.h);
+  Vec2 a = on_leaf(s, 0, top), b = on_leaf(s, 0, foot);
+  if (l->vertical) a.y = l->w - on_leaf(s, on.w, 0).x, b.y = l->w - on_leaf(s, 0, 0).x;
+  ReadSpan seen = {l->way->at_y(l, a.y), l->way->at_y(l, b.y)};
+  seen.to = length < seen.to + 256 ? length : seen.to + 256;   // the line it ends in, too
+  return seen;
+}
 void marking_say(void) {
-  bool can = here.r && reader_in() == 1 && !note_open() && !picture_open() && (on.wide || here.controls.at < .002f) && (!here.now.scroll || !scroll_moves() || mark.leaf);
+  bool can = here.r && reader_in() == 1 && !note_open() && !picture_open() && (on.wide ? here.scale == 1 : here.controls.at < .002f) && (!here.now.scroll || !scroll_moves() || mark.leaf);
   Stands all[8], best = {};
   int n = can ? stands(all, 8) : 0;
   Vec2 to = on.wide && on.px >= 0 ? (Vec2){on.px, on.py} : near;
@@ -86,16 +102,9 @@ void marking_say(void) {
   if (!units || !length) return az_words(NULL);
   Rect r = {maxf(said.x, 0), maxf(said.y, here.page.y), l->w * said.scale, l->h * said.scale};
   r.w = minf(said.x + l->w * said.scale, on.w) - r.x, r.h = minf(said.y + l->h * said.scale, here.page.y + here.page.h) - r.y;
-  ReadSpan seen = {l->span.from, l->span.to < length ? l->span.to : length};
-  if (here.now.scroll) {                                        // of a whole chapter only what is on the screen
-    Vec2 a = on_leaf(&said, 0, r.y), b = on_leaf(&said, 0, r.y + r.h);
-    if (l->vertical) a.y = l->w - on_leaf(&said, on.w, 0).x, b.y = l->w - on_leaf(&said, 0, 0).x;
-    seen = (ReadSpan){l->way->at_y(l, a.y), l->way->at_y(l, b.y)};
-    int32_t line = length < seen.to + 256 ? length : seen.to + 256;   // the line it ends in, too
-    seen.to = line;
-  }
+  ReadSpan seen = marking_seen(&said, length);
   az_words(&(AzWords){.is = (uint64_t)(uintptr_t)l, .r = r, .units = units, .length = length, .from = seen.from, .to = seen.to, .nearest = nearest, .boxes = boxes, .caret = caret,
-                      .from_right = from_right, .selected = selected, .upright = l->vertical});
+                      .from_right = from_right, .selected = selected, .copied = copied, .translate = translate, .upright = l->vertical});
 }
 
 bool marking_selects(const ReadLeaf *l, ReadMark *out) {
@@ -177,6 +186,10 @@ static void colors_draw(const Does *all, bool live) {
     x += w;
   }
 }
+void grown(int card, Rect r, float fx, float fy, float k) {
+  if (fabsf(k - 1) < .001f) return az_card_keep(card);
+  az_card_end(card, (Rect){fx + (r.x - 40 - fx) * k, fy + (r.y - 40 - fy) * k, (r.w + 80) * k, (r.h + 80) * k}, 0, k, (Vec2){fx * (1 - k), fy * (1 - k)});   // with its shadow
+}
 void marking_draw(void) {
   static const Does *all = WORDS;
   bool live = mark.leaf && mark.done;
@@ -194,9 +207,7 @@ void marking_draw(void) {
   if (live) az_hot(at, H_COLORS, 0, "");
   pane(at, on.wide ? 24 : 26, .94f);                           // nearly the paper's own colour: it lies on words, and they mustn't be read through it
   colors_draw(all, live);
-  if (fabsf(k - 1) < .001f) return az_card_keep(card);
-  Rect to = {fx + (at.x - 40 - fx) * k, fy + (at.y - 40 - fy) * k, (at.w + 80) * k, (at.h + 80) * k};
-  az_card_end(card, to, 0, k, (Vec2){fx * (1 - k), fy * (1 - k)});
+  grown(card, at, fx, fy, k);
 }
 bool marking_step(float dt) {
   if (touched() && tint_now() < 0) marking_end();              // from another device

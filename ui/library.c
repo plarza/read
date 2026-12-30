@@ -51,15 +51,20 @@ static float cells_end(const Grid *g, int count) { return count ? cell_at(g, cou
 
 // What stands over the books, from the top down. All of it is worked out from what there is, never kept.
 typedef struct { float pills, note, note_high, card, section; Grid grid; } Plan;
-static const char NOTE[] = "Your aza account is full. New books stay on this device until there’s room.";
+static const char *note(void) {                               // what keeps the books from being on every device, and won't mend itself
+  if (mine->account == READ_TURNED_AWAY) return "This device was signed out in the aza app. Sign in again to keep your books everywhere.";
+  if (mine->account != READ_SIGNED_IN) return NULL;
+  if (mine->sync == READ_FULL) return "Your aza account is full. New books stay on this device until there’s room.";
+  return mine->sync == READ_NEWER ? "Another device has a newer Read. Update this one to go on syncing." : NULL;
+}
 static TextStyle note_type(void) { return type(13.5f, 450, QUIET); }
 static Plan plan(int current) {
   Plan p = {.pills = head_high() + 6};
   float y = on.wide ? head_high() + 8 : p.pills + PILLS + 22, x = inner_left(), w = inner_wide();
-  if (mine->sync == READ_FULL) {
+  if (note()) {
     p.note = y;
-    p.note_high = az_paragraph(0, 0, fminf(w, CARD_WIDE) - 62, NOTE, note_type(), 18, false) + 26;
-    y += p.note_high + 20;
+    p.note_high = az_paragraph(0, 0, fminf(w, CARD_WIDE) - 62, note(), note_type(), 18, false) + 26;
+    y += p.note_high + (on.wide && current < 0 ? 32 : 20);
   }
   if (current >= 0) p.card = y, y += CARD_HIGH + 28;
   if (!on.wide || current >= 0) p.section = y, y += 20 + 16;
@@ -282,10 +287,12 @@ static void side_draw_books(const Side *s, float alpha, float leaving) {
   if (p.note && s->live) {
     Rect r = {x, p.note + up, fminf(inner_wide(), CARD_WIDE), p.note_high};
     az_fill(r, 18, fade(role(CARD), alpha));
+    if (live) az_ground(r, 18, H_ME, 1, false, alpha);
     az_icon(AZ_WARN, r.x + 27, r.y + r.h / 2, 16, fade(role(QUIET), alpha));
     TextStyle t = note_type();
     t.color.a *= alpha;
-    az_paragraph(r.x + 48, r.y + 26, r.w - 62, NOTE, t, 18, true);
+    az_paragraph(r.x + 48, r.y + 26, r.w - 62, note(), t, 18, true);
+    if (touch) az_hot(r, H_ME, 1, note());
   }
   if (carded) {
     draw_card(current, card, alpha, live);
@@ -502,7 +509,7 @@ void library_draw(float leaving) {
     if (mine->count) side_draw_books(&now, a * (left.t < 1 ? t : 1), leaving);
     else az_scene_skip(), draw_empty(a);
     if (mine->count && !shown.count && now.current < 0) draw_none(filter, fmaxf(on.h * .42f, plan(-1).grid.top + 60) - list.at, a * t);
-    if (!on.wide) draw_pills(plan(now.current).pills - list.at, a);
+    if (!on.wide && (mine->count || mine->shelf_count)) draw_pills(plan(now.current).pills - list.at, a);
     az_unclip();
     az_scroll_area(&list, (Rect){library_left(), head_high(), on.w - library_left(), on.h - head_high() - foot_high()}, mine->count ? list_end() : 0);
     draw_foot(1);
@@ -668,7 +675,7 @@ void library_act(AzHot h, float x, float y) {
   case H_NEW_SHELF: name_shelf(NULL, NULL); break;
   case H_SORT: az_choices_open(&(AzChoices){.title = "Sort by", .count = SORTS, .at = sort_row, .did = sort_set}); break;
   case H_ADD: host.wish(UI_PICK_BOOKS, "", h.r); break;
-  case H_ME: settings_open(""); break;
+  case H_ME: settings_open(h.n && mine->account == READ_TURNED_AWAY ? "account" : ""); break;
   case H_SIDE: side_turn(); break;
   case H_SEARCH:
   case H_CLEAR:

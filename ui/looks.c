@@ -285,6 +285,10 @@ static float sheet_(Rect card, float y, float alpha, bool draw) {   // all of it
 }
 static float above(void) { return card_head() + (on.wide ? 30 : 36) + 16; }
 float looks_high(float wide) { return sheet_((Rect){0, 0, wide, 0}, above(), 1, false) + 18; }
+float looks_cut(float wide, float about) {                     // about so high, and never at a row's end, where it would look as if there were no more
+  float whole = looks_high(wide), row = 50, last = whole - 18 - row / 2;
+  return about >= last ? whole : last - row * roundf((last - about) / row);
+}
 void looks_draw(Rect card, float alpha) {
   static const char *const layouts[] = {"Pages", "Scroll"};
   Rect view = {card.x, card.y + above() - 8, card.w, card.h - above() + 8};
@@ -293,7 +297,8 @@ void looks_draw(Rect card, float alpha) {
   az_unclip();
   fresh = false;
   az_scroll_area(&list, view, end + (on.roomy ? 18 : fmaxf(on.foot - 8, 18)) - card.y - card.h);
-  tabs((Rect){card.x + 16, card.y + card_head(), card.w - 32, on.wide ? 30 : 36}, layouts, 2, typography().scroll, &at_layout, alpha, H_LAYOUT);
+  bool alone = !on.roomy && reading() && read_is_pdf(reading());   // a PDF has nothing else to choose here: they stand in the middle
+  tabs((Rect){card.x + 16, card.y + (alone ? fmaxf(card_head(), (card.h - 24) / 2) : card_head()), card.w - 32, on.wide ? 30 : 36}, layouts, 2, typography().scroll, &at_layout, alpha, H_LAYOUT);
 }
 
 // ---- what is touched

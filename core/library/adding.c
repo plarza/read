@@ -30,12 +30,15 @@ static bool format_of(const char *path, ReadFormat *format, AzaError *error) {
   close(file);
   if (got == 4 && !memcmp(head, "%PDF", 4)) return *format = READ_PDF_FILE, true;
   if (got >= 2 && !memcmp(head, "PK", 2)) return *format = READ_EPUB_FILE, true;
+  if (!got) return aza_fail(error, AZA_FAILED, "This file is empty.");
   AzaStr extension = extension_of(name_of(path));
   if (!extension.length) return aza_fail(error, AZA_FAILED, "Read opens EPUB and PDF files.");
   char lower[32];
   size_t i = 0;
   for (; i < extension.length && i < sizeof lower - 1; i++) lower[i] = (char)(extension.at[i] >= 'A' && extension.at[i] <= 'Z' ? extension.at[i] + 32 : extension.at[i]);
   lower[i] = 0;
+  if (!strcmp(lower, "epub")) return aza_fail(error, AZA_FAILED, "This file isn't an EPUB, only called one.");
+  if (!strcmp(lower, "pdf")) return aza_fail(error, AZA_FAILED, "This file isn't a PDF, only called one.");
   return aza_fail(error, AZA_FAILED, "Read opens EPUB and PDF files, not .%s.", lower);
 }
 

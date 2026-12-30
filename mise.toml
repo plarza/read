@@ -16,22 +16,26 @@ description = "Read.xcodeproj from project.yml, and protocol and ui in .deps/"
 run = ["./deps.sh", "xcodegen generate --use-cache --quiet"]
 
 [tasks.test]
-description = "All of it: the core and the interface under the sanitizers, and the app in the simulator"
-depends = ["test:core", "test:ui"]
-run = "scripts/app.sh"
+description = "The core and the interface under the sanitizers, and the app in the simulator: after every change, in under a minute"
+depends = ["test:core", "test:ui", "test:app"]                 # beside each other
 
 [tasks."test:core"]
-description = "The core on this Mac, plain and under the sanitizers, and the Kindle's sync on a pretend node"
+description = "The core on this Mac, under the sanitizers"
 depends = ["deps"]
-run = [
-  "make -s -C core -j4 test", "make -s -C core -j4 test SAN=address,undefined", "make -s -C core -j4 test SAN=thread",
-  "make -s -C kindle/helper -j4 test SAN=address,undefined",
-]
+run = "make -s -C core -j8 test SAN=address,undefined"
 
 [tasks."test:ui"]
-description = "The interface without a window: what went wrong once, 2,048 random things, and what every app promises"
+description = "The interface without a window, under the sanitizers: the ways through it, and what went wrong once"
 depends = ["deps"]
-run = ["tests/ui/run.sh check", "tests/ui/run.sh play 2048", "tests/ui/run.sh robot"]
+run = "tests/ui/run.sh check"
+
+[tasks."test:slow"]
+description = "What takes minutes, before it is shipped: the core plain and with its threads watched, the Kindle's sync on a pretend node, 2,048 random things, what every app promises, and the Mac's app"
+depends = ["deps"]
+run = [
+  "make -s -C core -j4 test", "make -s -C core -j4 test SAN=thread", "make -s -C kindle/helper -j4 test SAN=address,undefined",
+  "tests/ui/run.sh play 2048", "tests/ui/run.sh robot", "scripts/app.sh mac",
+]
 
 [tasks."test:app"]
 description = "Only the app in the simulator; or a script: mise run test:app 'open The Lantern Road; until Library'"

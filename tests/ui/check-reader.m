@@ -126,3 +126,75 @@ static void a_selection_is_marked_and_taken_back(void) {
   SO(there("Remove")); SO(press("Remove")); go(1);
   SO(!there("Remove"));
 }
+
+#define Rect AzRect
+#include "reader_inside.h"
+#undef Rect
+static void open_file(const char *name) {                       // one of .build/books, as another app gives it
+  const char *f = strdup([NSString stringWithFormat:@"%s/%s", getenv("BOOKS") ?: ".build/books", name].UTF8String);
+  az_lock(), ui_add(&f, 1, true), az_unlock();
+  SO(opened());
+}
+static bool has(int what) {                                     // something of that kind is said to be there
+  stand(), az_lock();
+  int n;
+  const AzHot *all = az_hots(&n);
+  bool found = false;
+  for (int i = az_hots_above(); i < n; i++) found |= all[i].what == what;
+  az_unlock();
+  return found;
+}
+static void nothing_covers_the_page(void) {                     // the bar, the slider or a card beside it: the page steps back into what they leave
+  open_pages(4);
+  look();
+  act(@"middle"), go(1);
+  az_lock(); panel_open(PANEL_LOOK); az_unlock(); go(1);
+  az_lock();
+  AzRect r = as_seen((AzRect){0, 0, W, H});
+  SO(r.x >= 0 && r.x + r.w <= W - panel_covers() + .5f);
+  if (W >= 700) SO(panel_covers() > 0 && r.y + r.h <= H + .5f);
+  else SO(r.y > 0 && r.y + r.h <= H - scrubber_high());
+  panel_close(); az_unlock(); go(1);
+}
+static void a_sound_is_played_by_its_page(void) {
+  open_file("complete.epub");
+  key('E', false), go(.6), key('r', false), go(.6);
+  for (int scroll = 0; scroll < 2; scroll++) {
+    az_lock(); ReadTypography t = typography(); t.scroll = scroll; typography_set(t); az_unlock(); go(1);
+    SO(has(H_THING)); SO(has(H_LINK));                          // for the keys and a screen reader, in a scroll too
+  }
+  az_lock(); ReadTypography t = typography(); t.scroll = false; typography_set(t); az_unlock(); go(1);
+  AzRect r = {};
+  SO(named("Listen", &r));
+  tap(r.x + 24, r.y + r.h / 2), go(2);
+  SO(has(H_SOUND));
+  az_lock(); AzValue v = sound_value(); az_unlock();
+  SO(!strncmp(v.text, "Playing, 0:0", 12));
+  float x = r.x + r.w / 4, y = r.y + r.h / 2;
+  double page = place();
+  drag(x, y, r.w / 2, 0, true), go(.2);
+  az_lock(); v = sound_value(); az_unlock();
+  SO(!strncmp(v.text, "Playing, 1:3", 12)); SO(place() == page);   // half of three minutes on, and no page turned
+  tap(x, y), go(.2);
+  az_lock(); v = sound_value(); az_unlock();
+  SO(!strncmp(v.text, "Paused", 6));
+  key('l', false), go(1), key('r', false), go(1);
+  SO(!has(H_SOUND));                                            // it ended with its page
+}
+static void a_page_on_its_way_can_be_pinched(void) {
+  open_file("large.pdf");
+  key('r', false);
+  act([NSString stringWithFormat:@"pinch 2.5 %f %f", W / 2, H / 2]), go(1);
+  SO(closer.z > 1.5f);
+  act([NSString stringWithFormat:@"pinch .3 %f %f", W / 2, H / 2]), go(1);
+  SO(closer.z == 1);
+}
+static void a_book_from_the_right_has_its_slider_so(void) {
+  open_file("hebrew.epub");
+  double was = place();
+  act(@"middle"), go(1);
+  AzRect r;
+  SO(named("Position", &r));
+  drag(r.x + r.w - 24, r.y + r.h / 2, -80, 0, true), go(1);
+  SO(place() > was);
+}

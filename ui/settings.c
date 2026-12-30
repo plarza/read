@@ -97,7 +97,7 @@ static void sync_rows(void) {
   }
   if (s->files_waiting) value("Still to send", count_text(s->files_waiting));
   value("On this device", size_of(s->bytes_here));
-  if (why) row(AZ_ROW_NOTE, "", why);
+  if (why) row(AZ_ROW_NOTE, "", well_set(why));
 }
 static void first_page(void) {
   const ReadShelves *s = shelves;
@@ -105,6 +105,7 @@ static void first_page(void) {
   AzRow *who = row(AZ_ROW_PROFILE, "account", in ? s->name && *s->name ? s->name : "Your account" : s->account == READ_TURNED_AWAY ? "Sign in again" : on.w < 360 ? "Sign in" : "Sign in with aza");   // large text leaves less room
   who->value = in ? s->handle ? s->handle : "" : asks ? "Waiting for the aza app" : s->account == READ_TURNED_AWAY ? "Signed out in the aza app" : on.w < 360 ? "On every device" : "Your books on every device";
   who->art = in && s->picture ? s->picture : "";
+  who->on = in;                                                // its first letter, where there is no picture
   head("Library");
   value("Books", count_text(s->count));
   if (s->waiting) value("Still to come", count_text(s->waiting))->detail = "From the device they were added on";
@@ -127,7 +128,7 @@ static void account_page(void) {
       action("signin", on.wide ? "Show the QR code" : "Open the aza app", "");
       action("signin.end", "Cancel", "");
     } else action("signin", "Sign in with aza", "");
-    if (*s->problem) row(AZ_ROW_NOTE, "", s->problem);
+    if (*s->problem) row(AZ_ROW_NOTE, "", well_set(s->problem));
     return;
   }
   head("");
@@ -146,6 +147,8 @@ static void account_page(void) {
 
 static enum { NOT, BEGINS, CODE, AWAY, WHO } signing;         // the QR code is shown; the aza app has it; it asks whose account that is
 static bool from_menu, asked;                                 // asked: since it began the library has said that it asks
+static bool begun;                                            // just now: this frame’s snapshot is from before it
+static bool said_whose;                                       // the library was told whose it is, and hasn’t got to it yet: it isn’t asked again
 static char before[256];                                      // what was wrong before
 
 // What the aza app is to read, or whose account it answered with.
@@ -216,20 +219,27 @@ static void code_away(bool yes) {
 }
 static void who_answered(bool yes) {
   read_sign_in_answer(library, yes);
+  said_whose = true;
   signing = BEGINS;                                           // signed in it ends; else the code is there again
 }
 static void sign_in(bool menu) {
   from_menu = menu;
   signing = BEGINS;
-  asked = false;
-  az_copy_text(before, sizeof before, shelves->problem);
+  asked = said_whose = false;
   if (shelves->account != READ_ASKING && shelves->account != READ_CONFIRMING) read_sign_in(library);
+  // What was wrong the last time is taken back by now, and the same may go wrong again.
+  const ReadShelves *now = read_library(library);
+  az_copy_text(before, sizeof before, now->problem);
+  aza_snap_drop(now);
+  begun = true;
   az_wake();
 }
 static void sign_in_step(void) {
   if (signing == NOT) return;
+  if (begun) return (void)(begun = false, on.moving = true);
   const ReadShelves *s = shelves;
   if (signing == BEGINS && s->account == READ_ASKING) asked = true;
+  if (s->account != READ_CONFIRMING) said_whose = false;
   switch (s->account) {
   case READ_ASKING:
     if (!s->approve || !*s->approve) break;
@@ -241,7 +251,7 @@ static void sign_in_step(void) {
     }
     break;
   case READ_CONFIRMING:
-    if (signing == WHO) break;
+    if (signing == WHO || said_whose) break;
     signing = WHO;
     question(&(Question){.title = "Is this your account?", .yes = "Yes, sign in", .no = "No", .did = who_answered, .more = who_draw});
     break;
@@ -254,7 +264,7 @@ static void sign_in_step(void) {
     break;
   case READ_NO_ACCOUNT:
   case READ_TURNED_AWAY:
-    if (!asked && IS(s->problem, before)) break;                        // it hasn't begun yet
+    if (!asked && (!*s->problem || IS(s->problem, before))) break;                        // it hasn't begun yet
     asked = false;
     if (signing == CODE || signing == WHO) question_away();
     signing = NOT;

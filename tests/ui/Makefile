@@ -17,7 +17,7 @@ FRAMEWORKS := -lsqlite3 -lz -licucore $(addprefix -framework ,Foundation AppKit 
 
 SOURCES := $(wildcard $(ROOT)/ui/*.c) $(foreach d,book page pdf library reading,$(wildcard $(ROOT)/core/$d/*.c $(ROOT)/core/$d/*.m)) \
   $(foreach d,base store sync account crypto,$(wildcard $(AZA)/$d/*.c $(AZA)/$d/*.m)) \
-  $(wildcard $(ENGINE)/src/*.c) $(filter-out %/web.c,$(wildcard $(ENGINE)/hosts/*.m)) $(ENGINE)/tests/robot.c $(ROOT)/hosts/gpu.m $(ROOT)/tests/ui/main.m $(ROOT)/tests/ui/invented.m
+  $(wildcard $(ENGINE)/src/*.c) $(filter-out %/web.c,$(wildcard $(ENGINE)/hosts/*.m)) $(ENGINE)/tests/robot.c $(ROOT)/hosts/gpu.m $(ROOT)/tests/ui/main.m $(ROOT)/tests/ui/invented.m $(ROOT)/tests/ui/pretend.c
 OBJECTS := $(patsubst /%,$(OUT)/%.o,$(SOURCES))
 
 all: $(OBJECTS)

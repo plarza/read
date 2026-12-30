@@ -41,10 +41,10 @@ void me_draw(float x, float y, float size, float alpha) {
   if (alpha > .5f) az_hot((Rect){x - 2, y - 2, size + 4, size + 4}, H_ME, 0, "Settings");
 }
 static const char *stands(void) {
-  if (mine->account != READ_SIGNED_IN) return mine->account == READ_TURNED_AWAY ? "Signed out: sign in again" : "Keep your books everywhere";
+  if (mine->account != READ_SIGNED_IN) return mine->account == READ_TURNED_AWAY ? "Signed out: sign in again" : "Your books everywhere";
   switch (mine->sync) {
   case READ_FULL: return "Your account is full";
-  case READ_NEWER: return "Another device has a newer Read";
+  case READ_NEWER: return "Update Read to sync";
   case READ_OFFLINE: return mine->synced ? kept_format("Offline · synced %s", ago(mine->synced)) : "Offline";
   case READ_SYNCING: return mine->files_waiting ? kept_format("Sending %s", count_of(mine->files_waiting, "file", "files")) : "Syncing…";
   default: break;

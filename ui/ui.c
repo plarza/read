@@ -10,7 +10,22 @@ static const ReadShelves *drawn;                              // what the frame 
 static bool wide_, dark_;                                     // a window; the system's own light is dark
 static int frames;
 
-void say(const char *text) { az_say(text, NULL, NULL); }
+static void set_well(char *out, size_t room, const char *text) {   // can't: can’t
+  size_t n = 0;
+  for (const char *s = text; *s && n + 4 < room; s++) {
+    bool inside = *s == '\'' && s > text && ((s[-1] | 32) >= 'a' && (s[-1] | 32) <= 'z') && ((s[1] | 32) >= 'a' && (s[1] | 32) <= 'z');
+    if (inside) memcpy(out + n, "’", 3), n += 3;
+    else out[n++] = *s;
+  }
+  while (n && n + 4 >= room && ((uint8_t)out[n - 1] & 0xc0) == 0x80) n--;   // cut short: not inside a letter
+  out[n] = 0;
+}
+const char *well_set(const char *text) {
+  char out[2048];
+  set_well(out, sizeof out, text);
+  return kept(out);
+}
+void say(const char *text) { az_say(well_set(text), NULL, NULL); }
 
 // ---- how all of it looks: the theme and the colour, kept under the keys every aza app has
 
@@ -70,8 +85,8 @@ void question(const Question *q) {
   az_choices_close();
   az_menu_close();
   Question own = *q;                                          // its words may be the last one's
-  az_copy_text(asked.title, sizeof asked.title, q->title ? q->title : "");
-  az_copy_text(asked.words, sizeof asked.words, q->words ? q->words : "");
+  set_well(asked.title, sizeof asked.title, q->title ? q->title : "");
+  set_well(asked.words, sizeof asked.words, q->words ? q->words : "");
   az_copy_text(asked.yes, sizeof asked.yes, q->yes ? q->yes : "OK");
   az_copy_text(asked.no, sizeof asked.no, q->no ? q->no : "");
   own.title = asked.title, own.words = asked.words, own.yes = asked.yes, own.no = q->no ? asked.no : NULL;

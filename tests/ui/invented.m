@@ -261,3 +261,73 @@ const char *made_book(int i) {
   [z.all writeToFile:path atomically:YES];
   return path.UTF8String;
 }
+
+// ---- a whole one of any title, author and cover, with one short chapter
+static const char *write_small(NSString *path, NSString *title, NSString *author, NSData *picture, NSString *language) {
+  if ([NSFileManager.defaultManager fileExistsAtPath:path]) return strdup(path.UTF8String);
+  NSString * (^safe)(NSString *) = ^(NSString *s) { return [[s stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"] stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"]; };
+  Zip z = {[NSMutableData new], [NSMutableData new], 0};
+  put(&z, "mimetype", utf8(@"application/epub+zip"));
+  put(&z, "META-INF/container.xml",
+      utf8(@"<?xml version=\"1.0\"?><container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\"><rootfiles><rootfile full-path=\"content.opf\" "
+           @"media-type=\"application/oebps-package+xml\"/></rootfiles></container>"));
+  put(&z, "c.xhtml", utf8([NSString stringWithFormat:@"<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title/></head><body><h1>One</h1><p>%s</p></body></html>", lines[path.hash % COUNT(lines)]]));
+  if (picture) put(&z, "cover.img", picture);
+  put(&z, "content.opf",
+      utf8([NSString stringWithFormat:@"<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"id\"><metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:identifier "
+                                      @"id=\"id\">%@</dc:identifier><dc:title>%@</dc:title>%@<dc:language>%@</dc:language></metadata><manifest>%@<item id=\"c\" href=\"c.xhtml\" "
+                                      @"media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"c\"/></spine></package>",
+                                      path.lastPathComponent, safe(title), author.length ? [NSString stringWithFormat:@"<dc:creator>%@</dc:creator>", safe(author)] : @"", language,
+                                      picture ? @"<item id=\"cover\" href=\"cover.img\" media-type=\"image/jpeg\" properties=\"cover-image\"/>" : @""]));
+  unsigned at = (unsigned)z.all.length, n = (unsigned)z.list.length;
+  [z.all appendData:z.list];
+  u32(z.all, 0x06054b50), u32(z.all, 0), u16(z.all, z.n), u16(z.all, z.n), u32(z.all, n), u32(z.all, at), u16(z.all, 0);
+  [z.all writeToFile:path atomically:YES];
+  return strdup(path.UTF8String);
+}
+static NSData *painted(int w, int h, unsigned a, unsigned b, bool clear, CFStringRef as) {   // two colours, a frame and a sun: enough to see how it lies
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef c = CGBitmapContextCreate(NULL, w, h, 8, 0, space, (CGBitmapInfo)(clear ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast));
+  if (!clear) rgb(c, a, 1), CGContextFillRect(c, CGRectMake(0, 0, w, h));
+  double s = MIN(w, h);
+  rgb(c, b, 1), CGContextFillEllipseInRect(c, CGRectMake(w / 2. - s * .25, h / 2. - s * .25, s * .5, s * .5));
+  CGContextSetLineWidth(c, MAX(1, s * .03)), CGContextStrokeRect(c, CGRectInset(CGRectMake(0, 0, w, h), s * .06, s * .06));
+  CGImageRef image = CGBitmapContextCreateImage(c);
+  NSMutableData *d = [NSMutableData new];
+  CGImageDestinationRef to = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)d, as, 1, NULL);
+  CGImageDestinationAddImage(to, image, NULL), CGImageDestinationFinalize(to);
+  CFRelease(to), CGImageRelease(image), CGContextRelease(c), CGColorSpaceRelease(space);
+  return d;
+}
+const char *made_small(int i) {
+  @autoreleasepool {
+    static const unsigned tones[] = {0x1f3a4d, 0xd9743a, 0x86a59c, 0x20263a, 0xe0a458, 0xc8452f, 0x2f4a3c, 0xc65b7c, 0x7c4d6d, 0xf2ead8, 0x10191f, 0xd9c08a};
+    static const char *const thirds[] = {"of Salt", "at Low Tide", "in Winter", "for Beginners", "and After", "Revisited", "by Lamplight", "from Memory"};
+    NSString *title = [NSString stringWithFormat:@"%s %s %s %d", firsts[i % 8], seconds[i / 8 % 8], thirds[i / 64 % 8], i / 512 + 1];
+    return write_small([folder() stringByAppendingFormat:@"/small-%05d.epub", i], title, @(names[i * 7 % COUNT(names)][1]),
+                       painted(160, 200 + i % 7 * 12, tones[i % 12], tones[(i * 5 + 3) % 12], false, (__bridge CFStringRef)UTTypeJPEG.identifier), @"en");
+  }
+}
+const int made_odd_count = 16;
+const char *made_odd(int i) {
+  CFStringRef jpeg = (__bridge CFStringRef)UTTypeJPEG.identifier, png = (__bridge CFStringRef)UTTypePNG.identifier;
+  NSString *path = [folder() stringByAppendingFormat:@"/odd-%02d.epub", i], *endless = [@"" stringByPaddingToLength:900 withString:@"A Complete and Unabridged History of the Harbour, Its Keepers and Their Clocks, " startingAtIndex:0];
+  switch (i) {
+  case 0: return write_small(path, @"Without a Cover", @"Orla Fenwick", nil, @"en");
+  case 1: return write_small(path, @"Nobody Wrote This", @"", nil, @"en");
+  case 2: return write_small(path, endless, endless, nil, @"en");
+  case 3: return write_small(path, @"Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaft", @"Hubert Blaine Wolfeschlegelsteinhausenbergerdorff", nil, @"de");
+  case 4: return write_small(path, @"As Wide as a Street", @"Tomas Aldane", painted(1600, 500, 0x1f3a4d, 0xe0a458, false, jpeg), @"en");
+  case 5: return write_small(path, @"As Tall as a Tower", @"Ines Varga", painted(200, 1600, 0xc8452f, 0xfbf3e4, false, jpeg), @"en");
+  case 6: return write_small(path, @"Square", @"Mira Okafor", painted(800, 800, 0x2f4a3c, 0xd8b04c, false, jpeg), @"en");
+  case 7: return write_small(path, @"One Dot", @"Jonah Ashby", painted(1, 1, 0x20263a, 0x20263a, false, jpeg), @"en");
+  case 8: return write_small(path, @"Clear as Water", @"Lena Hartwig", painted(600, 900, 0, 0xb23a48, true, png), @"en");
+  case 9: return write_small(path, @"White on White", @"Petra Lindqvist", painted(600, 900, 0xffffff, 0xf4f4f4, false, jpeg), @"en");
+  case 10: return write_small(path, @"Black on Black", @"Callum Reyes", painted(600, 900, 0x000000, 0x0a0a0a, false, jpeg), @"en");
+  case 11: return write_small(path, @"Not a Picture", @"Anouk Delacroix", [@"this is no picture at all" dataUsingEncoding:NSUTF8StringEncoding], @"en");
+  case 12: return write_small(path, @"ألف ليلة وليلة", @"شهرزاد", nil, @"ar");
+  case 13: return write_small(path, @"吾輩は猫である", @"夏目漱石", nil, @"ja");
+  case 14: return write_small(path, @"🚢 A Ferry & Its <Bells> 🔔", @"Callum “Cal” Reyes", nil, @"en");
+  default: return write_small(path, @"X", @"Y", nil, @"en");
+  }
+}

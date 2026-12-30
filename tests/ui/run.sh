@@ -1,12 +1,12 @@
 #!/bin/sh
 # The interface without the app: no window, no network, on invented books in a folder of its own.
-#   do "SCRIPT" OUT.png [phone|pad|window|WxH] [dark] [many]   does it and draws what is there then
+#   do "SCRIPT" OUT.png [phone|pad|window|WxH|320x696@3.77] [dark] [many|books=N|odd] [still]   does it and draws what is there then. WxH@SCALE: a phone or an iPad with larger letters
 #   shots OUT [ONLY]     every screen, on each kind of device, light and dark        film "SCRIPT" OUT.png [N [SECONDS]] …   what moves after the script, N pictures side by side
 #   bench                what a frame costs while things move                         robot [N]        opens all there is, at every size, and holds it against what every app promises
 #   play N [SEED]        N random things, under the sanitizers                        check            what went wrong once, under the sanitizers
 #   build                only compiles
 # A script: `tap x y`, `name Label` (taps what is called so), `drag x y dx dy [held]`, `hold x y`, `right x y`, `pointer x y`, `pick 40 90` (selects those letters of the page), `wheel dx dy x y`, `pinch scale x y`, `key esc|return|left|…|a`, `cmd f`,
-# `type words`, `wait seconds`, `back`, `open 3` or `open large` (a book), `settings [page]`, `do find` (a menu's command), `dark 0|1`, `names` (says what can be touched, and where), `shot OUT.png`, with `;` between them.
+# `type words`, `wait seconds`, `back`, `open 3` or `open large` (a book), `settings [page]`, `do find` (a menu's command), `dark 0|1`, `account in synced` (as if: out, asking, whose, nameless, in, away, failed; syncing, sending, synced, offline, full, newer), `welcome`, `url network-aza-read://…`, `add FILE,FILE`, `cover FILE`, `again` (closed and opened again), `indexed` (waits until every book's words are read), `names` (says what can be touched, and where), `shot OUT.png`, with `;` between them.
 # WHO=me: a build of one's own beside everybody's. ENGINE, AZA: other copies of the engine and of libaza. JOBS: 2.
 set -e
 cd "$(dirname "$0")/../.."

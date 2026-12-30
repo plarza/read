@@ -1,4 +1,5 @@
-# The main ways through the app, for scripts/app.sh. One step a line; what each does: hosts/checks.m.
+# The main ways through the app, for scripts/app.sh. One step a line; what each does: hosts/checks.m. `mac` before one: only there. (A sound in the simulator is this Mac's own loudspeakers', and
+# they may be anything; there it only has to begin and be left.)
 until The Lantern Road
 until Tide Tables
 until Harbour Notes
@@ -31,6 +32,28 @@ until The Lantern Road
 wait 1
 key esc
 key esc
+until Tide Tables
+wait 1
+tell a sound in a book plays, rests, goes on, and is over
+open Complete Pages
+gone Tide Tables
+wait 1
+do contents
+until Sound
+wait 1
+name Sound
+until Listen
+name Listen
+mac says Listen = Playing, 0:01 of 0:03
+mac name Listen
+mac says Listen = Paused, 0:01
+mac name Listen
+mac says Listen = Playing, 0:02
+mac says Listen = Paused, 0:00 of 0:03
+mac name Listen
+mac says Listen = Playing, 0:01 of 0:03
+wait 1
+do library
 until Tide Tables
 wait 1
 tell an address of ours opens the app at the library

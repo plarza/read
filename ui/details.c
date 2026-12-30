@@ -66,7 +66,7 @@ void ask_remove(const char *id) {
   const ReadBook *b = read_book(mine, id);
   if (!b) return;
   az_copy_text(removing, sizeof removing, b->id);
-  question(&(Question){.title = kept_format("Remove “%s”?", b->title), .words = "It’s removed from all your devices, with its highlights and bookmarks.", .yes = "Remove", .no = "Cancel", .red = true, .did = remove_});
+  question(&(Question){.title = kept_format("Remove “%s”?", b->title), .words = mine->account == READ_SIGNED_IN ? "It’s removed from all your devices, with its highlights and bookmarks." : "Its highlights and bookmarks go with it.", .yes = "Remove", .no = "Cancel", .red = true, .did = remove_});
 }
 static void remove_shelf(bool yes) {
   if (yes) read_remove_shelf(library, removing), az_felt(AZ_DONE);
@@ -320,7 +320,7 @@ static void draw_naming(void) {
   az_fill(field, 24, fade(raised(2), a));
   TextStyle t = faded(type(16.5f, 500, INK), a);
   t.max = in - 40;
-  if (!*naming.text) az_text(field.x + 20, field.y + 30, "By the sea", faded(type(16.5f, 460, FAINT), a));
+  if (!*naming.text) az_text(field.x + 22, field.y + 30, "By the sea", faded(type(16.5f, 460, FAINT), a));
   if (az_typing_is(SHELF_NAME)) az_field(field.x + 20, field.y + 30, naming.text, t);
   else if (*naming.text) az_text(field.x + 20, field.y + 30, naming.text, t);
   az_hot(field, N_FIELD, 0, "Name");

@@ -3,13 +3,22 @@
 
 static struct { const ReadLeaf *of, *leaf; int32_t link; Rect from; Spring in; bool on; AzScroll scroll; } note;   // both held
 static struct { const ReadLeaf *leaf; ReadBox box; char words[256]; AzCard card; Closer closer; bool on, moved, nearer; double since; } picture;
-static struct { const ReadLeaf *leaf; ReadBox box; char path[1024]; Rect at; } sound;
+static struct {                                                // a sound, or a film
+  const ReadLeaf *leaf;
+  const ReadPicture *what;
+  ReadBox box;
+  char path[1024];
+  Rect at;                                                    // where a film stands
+  double told, when, length, grip;                            // how far a sound was when the system last said, and when that was; where it was as a hand took it
+  bool going, fresh, held;                                    // fresh: `when` is the next frame
+} sound;
 
 // ---- links and what they lead to
 
 enum { MOST = 64 };
-static struct { Stands on; int32_t link; Rect r; } links[MOST];
-static int link_count;
+typedef struct { Stands on; int32_t link; const ReadPicture *what; ReadBox box; } Thing;   // what: not a link, but this
+static Thing things[MOST];
+static int thing_count;
 
 static Rect link_place(const Stands *s, int32_t link) {        // its first line
   ReadBox one[1];
@@ -33,7 +42,7 @@ static void follows(const Stands *s, int32_t link) {
     Rect from = link_place(s, link);
     aza_snap_hold(l);
     note_drop();
-    note = (typeof(note)){.of = l, .leaf = found, .link = link, .from = from, .in = {.to = 1}, .on = true};
+    note = (typeof(note)){.of = l, .leaf = found, .link = link, .from = from, .in = {.5f, 1, 0}, .on = true};
     if (found->vertical) note.scroll.at = maxf(found->w + 40 - note_place().w, 0);
     return;
   }
@@ -87,8 +96,60 @@ void sound_end(void) {
   sound = (typeof(sound)){};
   host.wish(UI_PLAY, "", (Rect){});
 }
+static bool heard(void) { return sound.leaf && sound.what->kind == READ_SOUND; }
+static double sound_now(void) {
+  double at = sound.told + (sound.going && !sound.fresh && !sound.held ? on.now - sound.when : 0);
+  return fmin(fmax(at, 0), sound.length > 0 ? sound.length : at);
+}
+void ui_playing(double at, double length, bool going) {
+  if (!heard() || sound.held) return;
+  bool ends = !going && length > 0 && at >= length - 1 / 16.0;
+  sound.told = ends ? 0 : at, sound.length = length, sound.going = going, sound.fresh = true;
+  az_wake();
+}
+static void sound_rests(bool yes) {
+  sound.told = sound_now(), sound.going = !yes, sound.fresh = true;
+  az_felt(AZ_TICK);
+  host.wish(UI_PAUSE, yes ? "1" : "", (Rect){});
+}
+static void sound_goes(double to) {
+  char at[32];
+  sound.told = fmin(fmax(to, 0), sound.length), sound.fresh = true;
+  snprintf(at, sizeof at, "%.3f", sound.told);
+  host.wish(UI_SEEK, at, (Rect){});
+}
+void sound_hand(const AzHand *h) {
+  if (!heard()) return;
+  if (h->phase == AZ_TOUCH) sound.grip = sound_now(), sound.held = false;
+  if (h->phase == AZ_MOVE && sound.length > 0 && (sound.held || fabsf(h->x - h->x0) > 4)) {
+    if (!sound.held) az_felt(AZ_GRAB);
+    sound.held = true;
+    sound.told = fmin(fmax(sound.grip + (h->x - h->x0) / maxf(sound.box.w, 1) * sound.length, 0), sound.length);
+  }
+  if (h->phase < AZ_UP) return;
+  bool held = sound.held;
+  sound.held = false;
+  if (held) sound_goes(sound.told);
+  else if (h->phase == AZ_UP) sound_rests(sound.going);
+}
+void sound_nudge(int by) {
+  if (heard() && sound.length > 0) sound_goes(sound_now() + 8 * by);
+}
+static void minutes(char out[16], double seconds) {
+  int s = (int)seconds;
+  if (s >= 3600) snprintf(out, 16, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+  else snprintf(out, 16, "%d:%02d", s / 60, s % 60);
+}
+AzValue sound_value(void) {
+  AzValue v = {.kind = AZ_SLIDER};
+  char at[16], of[16];
+  minutes(at, sound_now()), minutes(of, sound.length);
+  snprintf(v.text, sizeof v.text, "%s, %s of %s", sound.going ? "Playing" : "Paused", at, of);
+  return v;
+}
 static void plays(const Stands *s, ReadBox box, const ReadPicture *p) {
-  bool same = sound.leaf == s->leaf && sound.box.x == box.x && sound.box.y == box.y;
+  bool same = sound.leaf == s->leaf && sound.what == p;
+  if (same && heard()) return sound_rests(sound.going);
   sound_end();
   if (same) return;
   AzaError why = {};
@@ -96,28 +157,40 @@ static void plays(const Stands *s, ReadBox box, const ReadPicture *p) {
     az_felt(AZ_NO);
     return say(*why.message ? kept(why.message) : "It can’t be played");
   }
+  az_felt(AZ_TICK);
   sound.leaf = aza_snap_hold(s->leaf);
-  sound.box = box;
-  sound.at = as_seen(off_leaf(s, box));
+  sound.what = p, sound.box = box;
+  sound.going = sound.fresh = true;
+  if (!heard()) sound.at = as_seen(off_leaf(s, box));
   host.wish(UI_PLAY, sound.path, sound.at);
 }
 
-void media_draw(const ReadPicture *p, Rect r, Color c) {        // where one waits to be touched; while it plays the system's own stands here
+static const char *name_of(const ReadPicture *p, const char *none) { return p->words.length ? kept_format("%.*s", (int)(p->words.length < 128 ? p->words.length : 128), p->words.at) : none; }
+void media_draw(const ReadPicture *p, Rect r, Color c) {        // one waits to be touched; a film that plays has the system's own standing here
   float m = r.y + r.h / 2, big = minf(r.h, p->kind == READ_SOUND ? 44 : 64) / 2;
   if (p->kind == READ_VIDEO) {
     float x = r.x + r.w / 2;
     az_fill((Rect){x - big, m - big, big * 2, big * 2}, big, fade(BLACK, .56f * c.a));
     return az_icon(AZ_PLAY, x, m, big * .8f, fade(WHITE, c.a));
   }
-  Rect bar = {r.x, m - big, minf(r.w, 360), big * 2};
-  char words[128];
-  size_t n = p->words.length < sizeof words - 1 ? p->words.length : sizeof words - 1;
-  if (n) memcpy(words, p->words.at, n);
-  words[n] = 0;
+  Rect bar = {r.x, m - big, r.w, big * 2};
+  bool mine = heard() && sound.what == p;
   az_fill(bar, big, fade(c, .08f));
+  float left = bar.x + big * 2 + 6, room = bar.w - big * 2 - 24;
+  if (mine && sound.length > 0) {                              // it fills as it goes on
+    double at = sound_now();
+    float done = clampf((float)(at / sound.length), 0, 1) * bar.w;
+    az_clip((Rect){bar.x, bar.y, done, bar.h});
+    az_fill(bar, big, fade(c, .10f));
+    az_unclip();
+    char now[16], of[16];
+    minutes(now, at), minutes(of, sound.length);
+    room -= az_text(bar.x + bar.w - 18, m + 4.5f, room > 160 ? kept_format("%s / %s", now, of) : now, numbers(at_right((TextStyle){.size = 13, .weight = 470, .color = fade(c, .6f)}))) + 12;
+    if (sound.going) az_wake_in(clampf((float)sound.length / (bar.w * on.scale), 1 / 64.f, .25f));
+  }
   az_fill((Rect){bar.x + 5, m - big + 5, big * 2 - 10, big * 2 - 10}, big - 5, fade(c, .92f));
-  az_icon(AZ_PLAY, bar.x + big, m, big * .62f, fade(paper_color(1), c.a));
-  az_text(bar.x + big * 2 + 6, m + 5, n ? words : "Listen", within((TextStyle){.size = 15, .weight = 560, .color = fade(c, .92f)}, bar.w - big * 2 - 24));
+  az_icon(mine && sound.going ? AZ_PAUSE : AZ_PLAY, bar.x + big, m, big * .62f, fade(paper_color(1), c.a));
+  if (room > 24) az_text(left, m + 5, name_of(p, "Listen"), within((TextStyle){.size = 15, .weight = 560, .color = fade(c, .92f)}, room));
 }
 
 bool notes_tap(const Stands *s, float x, float y) {
@@ -134,52 +207,77 @@ bool notes_tap(const Stands *s, float x, float y) {
   return true;
 }
 void notes_link(int n) {
-  if (n >= 0 && n < link_count) follows(&links[n].on, links[n].link);
+  if (n >= 0 && n < thing_count && !things[n].what) follows(&things[n].on, things[n].link);
 }
-static const ReadLeaf *known[2];                                // whose names are known, held: said again in each frame, worked out once
+void notes_thing(int n) {
+  if (n < 0 || n >= thing_count || !things[n].what) return;
+  const Thing *t = things + n;
+  if (can_look(t->what)) look(t->on.leaf, t->box, t->what);
+  else plays(&t->on, t->box, t->what);
+}
+
+// What of a leaf is said to be there: worked out once for each stretch of it that is on the screen, though it is said in each frame.
+typedef struct { const ReadLeaf *leaf; int32_t from, to, first, last; int count; struct { int32_t link; const ReadPicture *what; ReadBox box; char name[128]; } all[MOST / 2]; } Known;   // links from … to, and the places of the first and the last picture. The leaf is held
+static Known known[4];
+static void known_drop(Known *k) {
+  if (k->leaf) aza_snap_drop(k->leaf);
+  k->leaf = NULL, k->count = 0;
+}
 void notes_forget(void) {
   sound_end();
   note_drop();
   picture_drop();
-  for (int i = 0; i < 2; i++)
-    if (known[i]) aza_snap_drop(known[i]), known[i] = NULL;
-  link_count = 0;
+  for (int i = 0; i < 4; i++) known_drop(known + i);
+  thing_count = 0;
+}
+static void learns(Known *k, const ReadLeaf *l, int32_t from, int32_t to, int32_t first, int32_t last) {
+  known_drop(k);
+  k->leaf = aza_snap_hold(l);
+  k->from = from, k->to = to, k->first = first, k->last = last;
+  for (int32_t i = from; i < to && k->count < MOST / 2; i++) {
+    ReadSpan words = link_words(l, i);
+    if (words.from >= words.to) continue;
+    ReadBox lines[8];
+    AzaBuf name = {};
+    l->way->copied(l, words, &name);
+    for (int32_t j = 0, m = l->way->boxes(l, words, lines, 8); j < m && k->count < MOST / 2; j++) {
+      auto one = &k->all[k->count++];
+      one->link = i, one->what = NULL, one->box = lines[j];
+      az_copy_text(one->name, sizeof one->name, j ? "" : name.at ? name.at : "Link");
+    }
+    aza_free(&name);
+  }
+  for (int32_t at = first; at >= 0 && at <= last && k->count < MOST / 2; at++) {
+    const ReadPicture *what = NULL;
+    ReadBox box;
+    if (l->units[at] != 0xFFFC || !l->way->boxes(l, (ReadSpan){at, at + 1}, &box, 1) || l->way->picture(l, box.x + box.w / 2, box.y + box.h / 2, &what, &box) < 0 || !what || what->kind == READ_RULE) continue;
+    auto one = &k->all[k->count++];
+    one->link = -1, one->what = what, one->box = box;
+    az_copy_text(one->name, sizeof one->name, what->kind == READ_SOUND ? name_of(what, "Listen") : what->kind == READ_VIDEO ? "Play the film" : what->words.length ? kept_format("Picture, %s", name_of(what, "")) : "Picture");
+  }
 }
 void notes_say(void) {
-  static struct { int32_t link; ReadBox box; char name[64]; } its[2][MOST / 2];
-  static int its_n[2];
-  link_count = 0;
-  if (here.now.scroll) return;                                 // a chapter may have thousands: there they are found under the finger
-  Stands all[2];
-  int n = stands(all, 2);
+  thing_count = 0;
+  Stands all[4];
+  int n = stands(all, 4);
   for (int i = 0; i < n; i++) {
     const ReadLeaf *l = all[i].leaf;
     if (!words_known(l)) continue;
-    if (known[i] != l) {
-      if (known[i]) aza_snap_drop(known[i]);
-      known[i] = aza_snap_hold(l);
-      its_n[i] = 0;
-      int32_t k = 0;
-      if (!here.pdf) READ_PARTITION(k, l->link_count, j, l->links[j].span.to <= l->span.from);
-      for (; k < l->link_count && its_n[i] < MOST / 2; k++) {
-        ReadSpan words = link_words(l, k);
-        if (words.from >= l->span.to) break;
-        if (words.from >= words.to) continue;
-        ReadBox lines[8];
-        AzaBuf name = {};
-        l->way->copied(l, words, &name);
-        for (int32_t j = 0, m = l->way->boxes(l, words, lines, 8); j < m && its_n[i] < MOST / 2; j++) {
-          auto to = &its[i][its_n[i]++];
-          to->link = k, to->box = lines[j];
-          az_copy_text(to->name, sizeof to->name, j ? "" : name.at ? name.at : "Link");
-        }
-        aza_free(&name);
-      }
-    }
-    for (int k = 0; k < its_n[i]; k++) {
-      links[link_count] = (typeof(*links)){all[i], its[i][k].link, off_leaf(all + i, its[i][k].box)};
-      Rect r = links[link_count].r;
-      az_hot((Rect){r.x - 2, r.y - 2, r.w + 4, r.h + 4}, H_LINK, link_count++, its[i][k].name);
+    ReadSpan seen = marking_seen(all + i, l->length);
+    int32_t from = 0, to, first = -1, last = -1;
+    if (!here.pdf) READ_PARTITION(from, l->link_count, j, l->links[j].span.to <= seen.from);
+    for (to = from; to < l->link_count && (here.pdf || l->links[to].span.from < seen.to) && to - from < MOST;) to++;
+    for (int32_t at = seen.from; !here.pdf && at < seen.to; at++)
+      if (l->units[at] == 0xFFFC) first = first < 0 ? at : first, last = at;
+    Known *k = known + i;
+    if (k->leaf != l || k->from != from || k->to != to || k->first != first || k->last != last) learns(k, l, from, to, first, last);
+    for (int j = 0; j < k->count && thing_count < MOST; j++) {
+      Rect r = off_leaf(all + i, k->all[j].box);
+      if (r.y + r.h < 0 || r.y > on.h || r.x + r.w < 0 || r.x > on.w) continue;
+      const ReadPicture *what = k->all[j].what;
+      bool plays_ = what && heard() && sound.what == what;
+      things[thing_count] = (Thing){all[i], k->all[j].link, what, k->all[j].box};
+      az_hot((Rect){r.x - 2, r.y - 2, r.w + 4, r.h + 4}, plays_ ? H_SOUND : what ? H_THING : H_LINK, thing_count++, k->all[j].name);
     }
   }
 }
@@ -202,10 +300,6 @@ static void note_draw(void) {
   float in = note.in.at, text = r.h - 45;
   if (note.on) az_cover(true);
   AzMark before = az_mark();
-  Rect to = {mixf(f.x, r.x, in), mixf(f.y, r.y, in), maxf(mixf(f.w, r.w, in), 1), maxf(mixf(f.h, r.h, in), 1)};   // it unfolds from the number that was touched
-  bool still = fabsf(in - 1) < .001f;
-  float round = minf(24, minf(to.w, to.h) / 2);
-  if (!still) az_shadow((Rect){to.x, to.y + 5, to.w, to.h}, round, 16, fade(BLACK, .16f));
   int card = az_card_begin();
   az_hot(r, H_NOTE, 0, "");
   pane(r, 24, .94f);
@@ -223,12 +317,7 @@ static void note_draw(void) {
   az_hot(go, H_NOTE_GO, 0, "Go to the note");
   note.scroll.across = down;
   az_scroll_area(&note.scroll, (Rect){r.x, r.y, r.w, text}, down ? note.leaf->w + 40 - r.w : note.leaf->h + 24 - text);
-  if (still) az_card_keep(card);
-  else {
-    float k = mixf(.5f, 1, in), x = mixf(f.x + f.w / 2 - r.w * .25f, r.x, in), y = mixf(f.y + f.h / 2, r.y, in);
-    az_card_end(card, to, round, k, (Vec2){x - r.x * k, y - r.y * k});
-    az_stroke(to, round, .5f, ink(.16f));
-  }
+  grown(card, r, clampf(f.x + f.w / 2, r.x + 24, r.x + r.w - 24), r.y > f.y ? r.y : r.y + r.h, in);   // out of the number that was touched
   if (!note.on) az_unmark(before);
 }
 
@@ -251,17 +340,19 @@ static void picture_draw(void) {
   r = (Rect){c->fx + (r.x - c->fx) * small + c->x.at, c->fy + (r.y - c->fy) * small + c->y.at, r.w * small, r.h * small};
   float z = mixf(1, picture.closer.z, clampf(in, 0, 1));
   r = (Rect){picture.closer.x * clampf(in, 0, 1) + r.x * z, picture.closer.y * clampf(in, 0, 1) + r.y * z, r.w * z, r.h * z};
-  float dark = clampf(in, 0, 1) * (1 - .8f * off);
+  float ground = clampf(in, 0, 1) * (1 - .8f * off);
+  bool dark = here.paper.dark;                                 // it lies on what the page is made of; on a dark one, as it was printed
   if (picture.on) az_cover(false);
-  az_fill((Rect){0, 0, on.w, on.h}, 0, fade(BLACK, dark));
+  if (in < .999f) az_fill(from, 0, paper_color(1));            // it isn't in two places
+  az_fill((Rect){0, 0, on.w, on.h}, 0, dark ? fade(BLACK, ground) : paper_color(ground));
   float k = r.w / maxf(picture.box.w, 1), x0 = maxf(-r.x, 0) / k, y0 = maxf(-r.y, 0) / k, x1 = minf(picture.box.w, (on.w - r.x) / k), y1 = minf(picture.box.h, (on.h - r.y) / k);
   if (x1 > x0 && y1 > y0) {
-    ReadPaper white = read_paper(READ_WHITE, false);           // as it was printed
-    az_fill(r, 0, fade(WHITE, clampf(in * 2, 0, 1)));
-    sheet_draw(picture.leaf, &white, NULL, 0, (Sheet){r.x - picture.box.x * k, r.y - picture.box.y * k, k, {picture.box.x + x0, picture.box.y + y0, x1 - x0, y1 - y0}, 1});   // it cuts itself: a clip round what is drawn at another size is of that size
+    ReadPaper paper = dark ? read_paper(READ_WHITE, false) : here.paper;
+    if (dark) az_fill((Rect){r.x + .5f, r.y + .5f, r.w - 1, r.h - 1}, 0, fade(WHITE, clampf(in * 2, 0, 1)));
+    sheet_draw(picture.leaf, &paper, NULL, 0, (Sheet){r.x - picture.box.x * k, r.y - picture.box.y * k, k, {picture.box.x + x0, picture.box.y + y0, x1 - x0, y1 - y0}, 1});   // it cuts itself: a clip round what is drawn at another size is of that size
   }
   if (*picture.words && picture.closer.z < 1.03f) {
-    TextStyle t = {.size = 14, .weight = 450, .color = fade(WHITE, .72f * ease(dark, .6f, 1)), .flags = TEXT_CENTER};
+    TextStyle t = {.size = 14, .weight = 450, .color = fade(dark ? WHITE : ink(1), .72f * ease(ground, .6f, 1)), .flags = TEXT_CENTER};
     float w = minf(on.w - 64, 520), y = minf(to.y + to.h + 30, on.h - on.foot - 28);
     if (t.color.a > .01f) az_paragraph_short(on.w / 2, y, w, picture.words, t, 19, 2);
   }
@@ -298,6 +389,13 @@ void notes_draw(void) {
   note_draw();
   picture_draw();
 }
+static bool stands_on(const ReadLeaf *l, Stands *out) {        // also while it moves
+  if (!here.now.scroll) return pages_where(l, out);
+  Stands all[8];
+  for (int i = 0, n = stands(all, 8); i < n; i++)
+    if (all[i].leaf == l) return *out = all[i], true;
+  return false;
+}
 bool notes_step(float dt) {
   bool moving = false;
   if (note.leaf) {
@@ -309,13 +407,13 @@ bool notes_step(float dt) {
     moving |= closer_step(&picture.closer, its_bounds(), dt);
     if (!picture.on && picture.card.in.at < .004f) picture_drop();
   }
-  if (sound.leaf) {                                            // it goes where its page goes, and ends with it
-    Stands all[8];
-    int i = 0, n = stands(all, 8);
-    while (i < n && all[i].leaf != sound.leaf) i++;
-    Rect r = i < n ? as_seen(off_leaf(all + i, sound.box)) : (Rect){};
-    if (i == n) sound_end();
-    else if (fabsf(r.x - sound.at.x) + fabsf(r.y - sound.at.y) + fabsf(r.w - sound.at.w) > .25f) host.wish(UI_PLAY, sound.path, sound.at = r);
+  if (sound.leaf) {                                            // it goes where its page goes, and ends with it. The system draws a film over everything: nothing may come over it
+    Stands s = {};
+    bool there = stands_on(sound.leaf, &s), film = !heard();
+    if (!there || (film && (panel_now() || note.on || picture.on || reader_in() < 1))) return sound_end(), moving;
+    if (sound.fresh) sound.fresh = false, sound.when = on.now;
+    Rect r = as_seen(off_leaf(&s, sound.box));
+    if (film && fabsf(r.x - sound.at.x) + fabsf(r.y - sound.at.y) + fabsf(r.w - sound.at.w) > .25f) host.wish(UI_PLAY, sound.path, sound.at = r);
   }
   return moving;
 }
