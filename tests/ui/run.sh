@@ -14,8 +14,7 @@ OUT=$PWD/build/ui${WHO:+-$WHO}; SAN=; case "$1" in play | check) OUT=$OUT-play; 
 ENGINE=$(cd "${ENGINE:-$([ -d .deps/ui/engine ] && echo .deps/ui/engine || echo ../ui-read/engine)}" && pwd -P); AZA=$(cd "${AZA:-$([ -d .deps/protocol/c ] && echo .deps/protocol/c || echo ../protocol-read/c)}" && pwd -P); export ENGINE AZA
 mkdir -p "$OUT"
 # One builds at a time in a folder; the others wait for it, and then there is nothing left to do. Each runs a copy of its own.
-lockf -k "$OUT/lock" sh -ec 'gate=/Users/aiden/aza/read-c/.build/gate; [ -x $gate ] && gate="$gate 8" || gate=
-  [ "$1/ui.metallib" -nt "$ENGINE/gen/ui.metal" ] && [ "$1/scene.metallib" -nt "$ENGINE/gen/scene.metal" ] || $gate "$ENGINE/shaders.sh" macosx "$1"
+lockf -k "$OUT/lock" sh -ec '[ "$1/ui.metallib" -nt "$ENGINE/gen/ui.metal" ] && [ "$1/scene.metallib" -nt "$ENGINE/gen/scene.metal" ] || "$ENGINE/shaders.sh" macosx "$1"
   mkdir -p build/compiled; find build/compiled -mmin +480 -delete
   [ ! -d build/invented ] || find build/invented -maxdepth 1 -name "library-*" -mmin +64 -exec rm -rf {} +   # made anew now and then: by the core as it is now
   make -s -k -j"${JOBS:-2}" -C tests/ui OUT="$1" SAN="$2" ENGINE="$ENGINE" AZA="$AZA" all; cp -c "$1/main" "$1/main.$3"' - "$OUT" "$SAN" $$

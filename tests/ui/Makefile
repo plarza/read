@@ -6,10 +6,9 @@ AZA ?= $(abspath $(firstword $(wildcard $(ROOT)/.deps/protocol/c $(ROOT)/../prot
 OUT ?= $(ROOT)/build/ui
 SAN ?=
 # Eight at a time, for all who build beside each other here.
-GATE := $(if $(wildcard /Users/aiden/aza/read-c/.build/gate),/Users/aiden/aza/read-c/.build/gate 8)
 CLANG := $(shell xcrun -f clang) -isysroot $(shell xcrun --show-sdk-path)
 CACHE ?= $(ROOT)/build/compiled
-export GATE CACHE ROOT
+export CACHE ROOT
 INCLUDE := -I$(ENGINE)/tests -I$(ENGINE)/src -I$(ENGINE)/hosts -I$(ROOT)/ui -I$(ROOT)/core -I$(ROOT)/hosts -I$(AZA)
 FLAGS := -std=gnu23 -g -O$(if $(SAN),1,2) -fno-omit-frame-pointer $(if $(SAN),-fsanitize=$(SAN) -fno-sanitize-recover=all) $(INCLUDE) -Wno-everything
 OURS := -Wall -Wextra -Wno-missing-field-initializers -Wno-sign-compare

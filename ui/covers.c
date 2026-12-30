@@ -178,6 +178,7 @@ static void work(void *nothing) {
     }
     Job j = jobs[--job_n];
     os_unfair_lock_unlock(&job_lock);
+    if (j.kind == COVER && j.shape <= 0 && (j.shape = shape_in(j.file)) > 0) remember((Known){j.key, j.shape, 0});   // nobody has looked at it yet
     CGImageRef image = made(&j);
     char file[1024];
     file_of(j.key, j.size, file);
@@ -336,8 +337,14 @@ static const Of *of_book(const ReadBook *b) {
 }
 // One that was never seen is made while there is nothing else to do, and kept. False: there was no need.
 bool book_prepare(const ReadBook *b) {
-  const Of *of = of_book(b);
   Known k;
+  char path[1024];
+  uint64_t key = b->cover && *b->cover ? key_of(b->cover, NULL, NULL, 1) : 0;
+  if (to.kept && key && !know(key, &k) && read_library_file(library, b->cover, path)) {   // its shape is in its file, and no frame waits for that
+    int at;
+    return slot_for(&(Of){.key = key, .kind = COVER, .book = b, .color = role(CARD)}, SMALL, true, &at) != NULL;
+  }
+  const Of *of = of_book(b);
   char file[1024];
   if (!to.kept || (know(of->key, &k) && k.color)) return false;
   file_of(of->key, SMALL, file);

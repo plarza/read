@@ -12,8 +12,7 @@ AZA ?= $(if $(wildcard ../.deps/protocol/c/Makefile),../.deps/protocol/c,../../p
 AZA_OUT := $(AZA)/build/$(if $(WHO),$(WHO)-)$(if $(SAN),$(subst $(comma),-,$(SAN)),release)
 SDK ?= macosx
 TARGET ?= arm64-apple-macos27.0
-GATE := $(if $(wildcard /Users/aiden/aza/read-c/.build/gate),/Users/aiden/aza/read-c/.build/gate 8)
-CC := $(GATE) xcrun --sdk $(SDK) clang
+CC := xcrun --sdk $(SDK) clang
 WARN := -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wno-missing-field-initializers -Werror
 FLAGS := -target $(TARGET) -std=gnu23 -O$(if $(SAN),1,2) -g -fno-omit-frame-pointer -I. -I$(AZA) $(WARN) $(if $(SAN),-fsanitize=$(SAN) -fno-sanitize-recover=all)
 LIBS := -lsqlite3 -lz -licucore -framework Foundation -framework Security -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework UniformTypeIdentifiers -framework Accelerate -framework Network
@@ -29,7 +28,7 @@ $(OUT)/libread.a: $(OBJECTS) $(OUT)/sources
 	@rm -f $@
 	ar rcs $@ $(OBJECTS)
 $(AZA_OUT)/libaza.a: FORCE
-	@$(MAKE) -s -C $(AZA) CC='$(GATE) xcrun --sdk $(SDK) clang' SAN=$(SAN) WHO=$(WHO) PARTS='$(AZA_PARTS)' SDK=$(SDK) TARGET=$(TARGET) $(patsubst $(AZA)/%,%,$@)
+	@$(MAKE) -s -C $(AZA) CC='xcrun --sdk $(SDK) clang' SAN=$(SAN) WHO=$(WHO) PARTS='$(AZA_PARTS)' SDK=$(SDK) TARGET=$(TARGET) $(patsubst $(AZA)/%,%,$@)
 $(OUT)/%.c.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(FLAGS) -MMD -MP -c $< -o $@

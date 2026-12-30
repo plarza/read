@@ -5,7 +5,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 last=60891d6
-gate="$(cd .. && pwd)/.build/gate"; [ -x "$gate" ] && gate="$gate 4" || gate=
 at="$(cd .. && pwd)/.build/compare"
 mkdir -p "$2" "$at/Sources/before"
 if [ ! -d "$at/Sources/ReadCore" ]; then git -C .. archive $last Core/Sources/ReadCore | tar -x -C "$at" && mv "$at/Core/Sources/ReadCore" "$at/Sources/" && rm -r "$at/Core"; fi
@@ -75,7 +74,7 @@ for page in a[8].split(separator: ",").compactMap({ Int($0) }) where page < set.
 }
 SWIFT
 cmp -s "$at/main.swift" "$at/Sources/before/main.swift" || cp "$at/main.swift" "$at/Sources/before/main.swift"
-$gate swift build -c release -Xswiftc -enable-testing --package-path "$at" -j 2 > "$at/build.log" 2>&1 || { tail -30 "$at/build.log"; exit 1; }
+swift build -c release -Xswiftc -enable-testing --package-path "$at" -j 2 > "$at/build.log" 2>&1 || { tail -30 "$at/build.log"; exit 1; }
 make -s WHO=compare PARTS="book page pdf" build/compare-release/bench/compare
 echo "before: $("$at/.build/release/before" "$1" "$2" "${3:--1}" "${4:-18}" "${5:-original}" "${6:-402}" "${7:-740}" "${8:-0}")"
 build/compare-release/bench/compare "$1" "$2" "${3:--1}" "${4:-18}" "${5:-original}" "${6:-402}" "${7:-740}" "${8:-0}"

@@ -13,8 +13,8 @@ if [ $ok = 0 ]; then
   if [ -f "$kept.o" ]; then cp -c "$kept.o" "$o"; touch "$kept.o"; made; exit 0; fi
   if [ -f "$kept.bad" ]; then cp "$kept.bad" "$o.said"; ok=1
   else
-    # One makes it; who wants the same meanwhile waits for that one, and not for a turn of their own.
-    lockf -k "$kept.lock" sh -c 'kept=$1 new=$2 gate=$3; shift 3; [ ! -f "$kept" ] || exec cp -c "$kept" "$new"; $gate "$@" -o "$new" && cp -c "$new" "$kept.new" && mv "$kept.new" "$kept"' - "$kept.o" "$o.new" "${GATE:-}" "$@" $what 2> "$o.said"; ok=$?
+    # One makes it; who wants the same meanwhile waits for that one, and makes nothing itself.
+    lockf -k "$kept.lock" sh -c 'kept=$1 new=$2; shift 2; [ ! -f "$kept" ] || exec cp -c "$kept" "$new"; "$@" -o "$new" && cp -c "$new" "$kept.new" && mv "$kept.new" "$kept"' - "$kept.o" "$o.new" "$@" $what 2> "$o.said"; ok=$?
     [ $ok = 0 ] || grep -q 'error:' "$o.said" || exit 1       # it was stopped: that says nothing about the file
     if [ $ok = 0 ] && [ "$what" = "-c $src" ]; then
       "$@" -E "$src" -o "$o.i" 2> /dev/null || true

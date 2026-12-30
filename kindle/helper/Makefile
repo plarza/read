@@ -10,8 +10,7 @@ LIBREAD := $(CORE)/build/kindle-$(KIND)/libread.a
 LIBAZA := $(AZA)/build/kindle-$(KIND)/libaza.a
 SOURCES := account.c sync.c books.c outbox.c kept.c xp.c theirs.c
 TESTS := $(patsubst tests/%.c,$(OUT)/tests/%,$(wildcard tests/*.c))
-GATE := $(if $(wildcard /Users/aiden/aza/read-c/.build/gate),/Users/aiden/aza/read-c/.build/gate 8)
-CC := $(GATE) xcrun clang
+CC := xcrun clang
 WARN := -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Wno-missing-field-initializers -Werror
 FLAGS := -target arm64-apple-macos27.0 -std=gnu23 -O$(if $(SAN),1,2) -g -fno-omit-frame-pointer -I. -I$(CORE) -I$(AZA) $(WARN) $(if $(SAN),-fsanitize=$(SAN) -fno-sanitize-recover=all)
 LIBS := -lsqlite3 -lz -licucore -framework Foundation -framework Security -framework CoreFoundation
@@ -37,7 +36,7 @@ $(TESTS:=.run): %.run: %
 # ---- for the Kindle: libaza's linux.mk says what it is compiled for and how
 KINDLE := build/kindle
 KINDLE_AZA := $(AZA)/build/linux-kindle/libaza.a
-KINDLE_CC = $(GATE) $(subst -Ibase/,-I$(AZA)/base/,$(subst build/sqlite,$(AZA)/build/sqlite,$(shell $(MAKE) -s -C $(AZA) -f linux.mk flags))) -Wno-unused-command-line-argument
+KINDLE_CC = $(subst -Ibase/,-I$(AZA)/base/,$(subst build/sqlite,$(AZA)/build/sqlite,$(shell $(MAKE) -s -C $(AZA) -f linux.mk flags))) -Wno-unused-command-line-argument
 KINDLE_FLAGS := -Os -include $(AZA)/base/linux/system.h -I. -I$(CORE) -I$(AZA) $(WARN)
 KINDLE_PARTS := $(SOURCES:%.c=$(KINDLE)/%.o) $(READ_FILES:%.c=$(KINDLE)/core/%.o) $(KINDLE_AZA)
 $(KINDLE_AZA): FORCE
