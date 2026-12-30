@@ -708,8 +708,10 @@ static bool load(ReadReader *r, int32_t part, Target to, Why why) {
   r->page = paging(r) ? r->kind->page_of(set, at) : 0;
   r->top = r->kind->exact ? at : 0;
   r->given_part = -1;
-  if (to.how == TO_ANCHOR && r->kind->exact) {
-    copy(&r->given, to.text);
+  bool named = to.how == TO_ID || (to.how == TO_SPAN && to.span.from >= to.span.to);   // a chapter or a link's end may begin half way down its page: it is what one went to, not the end of the last one above it
+  if (r->kind->exact && (to.how == TO_ANCHOR || (named && at > 0))) {
+    if (named) aza_clear(&r->given), r->kind->anchor(set, found, at, &r->given);
+    else copy(&r->given, to.text);
     r->given_start = at;
     r->given_page = r->page;
     r->given_part = found;
