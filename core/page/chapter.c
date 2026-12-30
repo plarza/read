@@ -164,6 +164,8 @@ bool read_chapter_find(const ReadChapter *c, AzaStr anchor, ReadSpan *out) {
   if (here) {
     out->from = read_chapter_offset(c, read_cfi_resolve(cfi.start, cfi.start_count, c->markup));
     out->to = cfi.end ? read_chapter_offset(c, read_cfi_resolve(cfi.end, cfi.end_count, c->markup)) : out->from;
+    // What floats in a paragraph stands before it here, though the book has it in its middle.
+    if (out->to < out->from && c->float_count && cfi.end) *out = (ReadSpan){out->to, out->from};
     if (out->to < out->from) out->to = out->from;
   }
   aza_arena_free(&arena);

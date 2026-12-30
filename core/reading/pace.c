@@ -35,16 +35,6 @@ void read_pace_load(void) {
   aza_free(&text);
 }
 
-static void keep(void) {
-  AzaBuf text = {0};
-  AzaJsonOut out = {.buf = &text};
-  aza_json_open_list(&out);
-  for (int32_t k = 0; k < pace.count; k++) aza_json_put_double(&out, pace.turns[k]);
-  aza_json_close_list(&out);
-  read_pref_set(KEY, text.at);
-  aza_free(&text);
-}
-
 // Only the page after the last one counts, after 4 seconds to 256 on that.
 void read_pace_turned_at(int32_t page, double seconds) {
   if (!pace.loaded) read_pace_load();
@@ -56,7 +46,7 @@ void read_pace_turned_at(int32_t page, double seconds) {
   if (!next || took < LEAST || took > MOST) return;
   if (pace.count == KEPT) memmove(pace.turns, pace.turns + 1, sizeof *pace.turns * --pace.count);
   pace.turns[pace.count++] = took;
-  keep();
+  read_pref_set_numbers(KEY, pace.turns, pace.count);
 }
 
 void read_pace_turned(int32_t page) { read_pace_turned_at(page, (double)aza_ticks_ms() / 1000); }

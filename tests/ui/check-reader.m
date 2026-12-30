@@ -115,13 +115,13 @@ static void a_selection_is_marked_and_taken_back(void) {
   open_pages(4);
   __block bool can = false;
   SO(until(^{ az_lock(); can = az_words_now() != NULL; az_unlock(); return can; }));
-  az_lock(); const AzWords *w = az_words_now(); int from = w->from; az_words_picked(from + 40, from + 90, true); az_unlock();
+  az_lock(); const AzWords *w = az_words_now(); int from = w->from;
+  AzRect r = {};
+  for (int k = from + 48; w && k < from + 88 && !r.w; k++) if (letter(w->units[k - 1]) && letter(w->units[k]) && letter(w->units[k + 1])) w->boxes(k, k + 1, &r, 1);   // in a word: beside one there is no mark to touch
+  SO(r.w > 0); az_words_picked(from + 40, from + 90, true); az_unlock();
   go(1);
   SO(there("Highlight Green")); SO(press("Highlight Green")); go(1);
   SO(!there("Highlight Green"));
-  AzRect r = {};
-  az_lock(); w = az_words_now(); for (int k = from + 48; w && k < from + 88 && !r.w; k++) if (letter(w->units[k - 1]) && letter(w->units[k]) && letter(w->units[k + 1])) w->boxes(k, k + 1, &r, 1);   // in a word: beside one there is no mark to touch
-  az_unlock();
   tap(r.x + r.w / 2, r.y + r.h / 2), go(1);
   SO(there("Remove")); SO(press("Remove")); go(1);
   SO(!there("Remove"));

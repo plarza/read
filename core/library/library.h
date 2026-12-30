@@ -108,6 +108,7 @@ int read_compare_authors(const char *a, const char *b);         // by family nam
 // ---- settings, where the app has always kept them (the preferences of network.aza.read), and never synced: a phone and a Mac want different sizes (prefs.c)
 bool read_pref(const char *key, AzaBuf *out);                   // text, or a number or a switch as text
 void read_pref_set(const char *key, const char *text);          // NULL: as it was at first
+void read_pref_set_numbers(const char *key, const double *all, int32_t count);   // as a list, which read_pref gives as "[4.5,8]"
 bool read_pref_on(const char *key, bool otherwise);
 void read_pref_turn(const char *key, bool on);
 void read_prefs_apart(const char *name);                        // for a test: settings of its own

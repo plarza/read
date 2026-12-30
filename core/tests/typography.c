@@ -2,6 +2,7 @@
 // paper's colours, and the pace.
 #include "reading/reader_inside.h"
 #include "tests/test.h"
+#include <CoreFoundation/CoreFoundation.h>
 
 static AzaBuf file;
 
@@ -77,6 +78,9 @@ static void the_pace(void) {
   read_pace_load();                                             // and so they are when Read starts again
   CHECK_INT(read_pace_minutes(12), 12);
   CHECK_INT(read_pace_minutes(INT32_MAX), INT32_MAX);
+  CFArrayRef kept = CFPreferencesCopyAppValue(CFSTR("pace"), CFSTR("network.aza.read.test-typography"));   // Read 2.0 looks for a list of numbers, and would begin again
+  CHECK(kept && CFGetTypeID(kept) == CFArrayGetTypeID() && CFArrayGetCount(kept) == 32 && CFGetTypeID(CFArrayGetValueAtIndex(kept, 0)) == CFNumberGetTypeID());
+  if (kept) CFRelease(kept);
   read_pref_set("pace", "[4,256.0,3,\"x\",10.5,10.5,10.5,10.5,10.5,10.5]");
   read_pace_load();
   CHECK_INT(read_pace_minutes(6), 2);

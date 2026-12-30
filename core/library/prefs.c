@@ -79,6 +79,15 @@ bool read_pref(const char *key, AzaBuf *out) {
 }
 
 void read_pref_set(const char *key, const char *text) { set(key, text ? text_of(text) : NULL); }
+void read_pref_set_numbers(const char *key, const double *all, int32_t count) {
+  CFMutableArrayRef list = CFArrayCreateMutable(NULL, count, &kCFTypeArrayCallBacks);
+  for (int32_t i = 0; i < count; i++) {
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberDoubleType, &all[i]);
+    CFArrayAppendValue(list, number);
+    CFRelease(number);
+  }
+  set(key, list);
+}
 void pref_set_bytes(const char *key, AzaStr bytes) { set(key, bytes.at ? CFDataCreate(NULL, (const uint8_t *)bytes.at, (CFIndex)bytes.length) : NULL); }
 
 bool read_pref_on(const char *key, bool otherwise) {

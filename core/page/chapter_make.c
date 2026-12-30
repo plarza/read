@@ -135,11 +135,12 @@ static void style(Maker *b, int32_t n, int32_t tag, Context *c, const CssDeclare
   c->text.size = bounded(size_of(b, is[CSS_SIZE], parent, c->text.size), base * 0.55f, base * 2.6f);
   if (has_word(d, CSS_WEIGHT)) c->text.bold = word(d, CSS_WEIGHT) == CSS_BOLD;
   if (has_word(d, CSS_STYLE)) c->text.italic = word(d, CSS_STYLE) == CSS_ITALIC;
-  if (has_word(d, CSS_VARIANT)) c->text.small_caps = word(d, CSS_VARIANT) == CSS_SMALL_CAPS;
+  if (has_word(d, CSS_VARIANT)) c->text.small_caps = word(d, CSS_VARIANT) == CSS_SMALL_CAPS || word(d, CSS_VARIANT) == CSS_ALL_SMALL_CAPS;
+  if (word(d, CSS_VARIANT) == CSS_ALL_SMALL_CAPS) c->change = CSS_LOWERCASE;
   if (has_word(d, CSS_TRANSFORM)) { CssWord k = word(d, CSS_TRANSFORM); c->change = k == CSS_UPPERCASE || k == CSS_LOWERCASE || k == CSS_CAPITALIZE ? k : CSS_NONE; }
   if (has_word(d, CSS_DECORATION)) {
     CssWord k = word(d, CSS_DECORATION);
-    c->text.underline = k == CSS_UNDERLINE || k == CSS_BOTH;
+    c->text.underline = k == CSS_UNDERLINE || k == CSS_BOTH || (k == CSS_OVER && b->vertical);
     c->text.strike = k == CSS_STRIKE || k == CSS_BOTH;
   }
   if (tag != TAG_TD && tag != TAG_TH) {
@@ -206,6 +207,7 @@ static void start_block(Maker *b, Open *o, int32_t tag, const CssDeclared *d) {
 #define SIDE(property, k) d->is[(property) + side(b, k)]
   float em = c->text.size, whole = across(b), base = b->look->size, above, below, in_from;
   room_of(tag, &above, &below, &in_from);
+  if ((tag == TAG_UL || tag == TAG_OL) && b->open.count && b->m->nodes[b->open.items[b->block].node].name == TAG_LI) above = below = 0;
   float before = make_points_or(b, SIDE(CSS_MARGIN_TOP, 0), em, whole, above * em);
   o->below = make_points_or(b, SIDE(CSS_MARGIN_TOP, 2), em, whole, below * em);
   // The page's sides are the reader's: a book's own margin on its body (often on one side only) would push the text off the middle of the page.
@@ -214,24 +216,28 @@ static void start_block(Maker *b, Open *o, int32_t tag, const CssDeclared *d) {
   bool rtl = c->right_to_left == 1, both = tag == TAG_BLOCKQUOTE, list = tag == TAG_UL || tag == TAG_OL;
   float left = make_points_or(b, SIDE(CSS_MARGIN_TOP, 3), em, whole, both || (!rtl && tag == TAG_DD) ? in_from : 0);
   float right = make_points_or(b, SIDE(CSS_MARGIN_TOP, 1), em, whole, both || (rtl && tag == TAG_DD) ? in_from : 0);
+  // A quarter of a page at most: more is there to hold a column of its own beside something, and it is beside it here without.
+  left = SIDE(CSS_MARGIN_TOP, 3).kind == CSS_LENGTH && SIDE(CSS_MARGIN_TOP, 3).unit == CSS_PERCENT ? read_least(left, whole / 4) : left;
+  right = SIDE(CSS_MARGIN_TOP, 1).kind == CSS_LENGTH && SIDE(CSS_MARGIN_TOP, 1).unit == CSS_PERCENT ? read_least(right, whole / 4) : right;
   float in[4];
   for (int32_t k = 0; k < 4; k++) in[k] = read_most(0, make_points_or(b, SIDE(CSS_PADDING_TOP, k), em, whole, list && k == (rtl ? 1 : 3) ? in_from : 0));
-  // A ground or a border makes a frame.
-  ReadFrame f = {0};
+  // A ground or a border makes a frame: whatever has one stands off from it, at each side for itself.
+  ReadFrame f = {.cell = make_cell(b), .beside = b->beside};
+  float inside[4] = {in[0], in[1], in[2], in[3]};
   if (o->role == FLOW && tag != TAG_HR && !b->aside) {
-    CssValue edge = d->is[CSS_BORDER_COLOR];
     f.ground = ground_of(d);
     for (int32_t k = 0; k < 4; k++) {
       float thick = make_points_or(b, SIDE(CSS_BORDER_TOP, k), em, 0, 0);
-      if (thick > 0) { f.edges |= (uint8_t)(1 << k); f.thick = read_most(f.thick, bounded(thick, 0.5f, 4)); }
+      CssValue edge = SIDE(CSS_COLOR_TOP, k);
+      if (thick > 0) { f.edges |= (uint8_t)(1 << k); f.thick[k] = bounded(thick, 0.5f, ROOM_MOST * 2); }
+      if (edge.kind == CSS_RGB) f.edge[k] = edge.rgb;
     }
-    if (edge.kind == CSS_RGB) f.edge = edge.rgb;
+    for (int32_t k = 0; k < 4; k++) inside[k] = (f.ground || (f.edges & 1 << k && f.edges & 10) ? read_most(in[k], em / 2) : in[k]) + f.thick[k];
   }
-  bool framed = f.ground || f.edges, sides = f.ground || f.edges & 10;
+  bool framed = f.ground || f.edges;
   if (framed) {
-    f.inside = read_most(in[0], in[2]);
-    if (sides) f.inside = read_most(em / 2, read_most(f.inside, read_most(list && !rtl ? 0 : in[3], list && rtl ? 0 : in[1])));
-    f.inside = read_least(f.inside, em * 2);
+    f.over = read_least(inside[0] - f.thick[0], em * 2);
+    f.under = read_least(inside[2] - f.thick[2], em * 2);
     if (o->floats) left = right = 0;
   } else {
     before = read_most(before, 0) + in[0];
@@ -244,8 +250,8 @@ static void start_block(Maker *b, Open *o, int32_t tag, const CssDeclared *d) {
     c->right += bounded(right, 0, em * 6);
     f.left = c->left;
     f.right = c->right;
-    left = sides ? f.thick + read_most(f.inside, in[3]) : in[3];
-    right = sides ? f.thick + read_most(f.inside, in[1]) : in[1];
+    left = inside[3];
+    right = inside[1];
   } else {
     left += in[3];
     right += in[1];
@@ -283,7 +289,7 @@ static void end_block(Maker *b, Open *o) {
   if (o->high > 0 && !made) b->gap = read_most(b->gap, read_least(o->high, em * ROOM_MOST));
   if (made > 0) {
     ReadParagraph *last = &b->paragraphs.items[count - 1];
-    if (o->breaks_after && last->cell < 0 && last->beside < 0) last->page_after = true;
+    if (o->breaks_after && last->cell < 0) last->page_after = true;
     if (o->joins_after) last->with_next = true;
     for (int32_t k = o->paragraph; o->keeps && made <= TOGETHER_MOST && k < count; k++) {
       b->paragraphs.items[k].together = true;
@@ -557,12 +563,43 @@ static bool leads_to_note(const Maker *b, int32_t n) {
   return make_says(make_attribute(b, n, A_TYPE), "noteref") || make_says(make_attribute(b, n, A_ROLE), "doc-noteref");
 }
 
+// Nothing of it is shown.
+static bool is_hidden(const Maker *b, int32_t n, const CssDeclared *d) {
+  bool hidden = has_word(d, CSS_DISPLAY) ? word(d, CSS_DISPLAY) == CSS_NONE : b->m->nodes[n].count && make_attribute(b, n, A_HIDDEN).at;
+  return hidden || word(d, CSS_VISIBILITY) == CSS_HIDDEN;
+}
+
+// What of a thing that floats a page has room for: none of what stands alone and says no size, nor of what is nearly as wide as the page.
+static bool may_float(const Maker *b, int32_t n, const CssDeclared *d, bool begun) {
+  int32_t tag = b->m->nodes[n].name;
+  CssWord floats = word(d, CSS_FLOAT);
+  if ((floats != CSS_LEFT && floats != CSS_RIGHT) || tag == TAG_HR || tag == TAG_BR) return false;
+  bool picture = tag == TAG_IMG || tag == TAG_SVG || tag == TAG_IMAGE || tag == TAG_OBJECT;
+  float share, size;
+  make_how_wide(b, d->is[CSS_WIDTH], picture ? make_attribute(b, n, A_WIDTH) : AZA_NONE, b->look->size, &share, &size);
+  return share <= 0.75f && !(picture && !begun && share <= 0 && size <= 0 && is_alone(b, n));
+}
+
+static void look_ahead(Maker *b, int32_t child);
+
 static void enter(Maker *b, int32_t n) {
   const ReadMarkup *m = b->m;
   int32_t tag = m->nodes[n].name, nth = 0;
   Role around = FLOW;
   if (b->open.count) { Open *up = top(b); nth = up->children++; around = up->role; }
+  const bool lifting = b->lifting;
+  b->lifting = false;
   if (read_tag_hidden(tag)) return;
+  if (!lifting && b->lifted.count && n <= b->lifted.items[b->lifted.count - 1].node) {
+    size_t k;
+    READ_PARTITION(k, b->lifted.count, i, b->lifted.items[i].node < n);
+    if (b->lifted.items[k].node == n) {
+      // It was set before the paragraph it is in: it stands beside this place.
+      int32_t is = b->lifted.items[k].is;
+      if (is >= 0 && b->is_open) b->floats.items[is].from = b->length;
+      return;
+    }
+  }
   const CssDeclared *d = css_declared(b->memory, n);
   CssWord display = word(d, CSS_DISPLAY);
   bool said = has_word(d, CSS_DISPLAY);
@@ -570,8 +607,7 @@ static void enter(Maker *b, int32_t n) {
     if (!(said && display == CSS_NONE)) make_reading(b, n, tag, &top(b)->c, d);
     return;
   }
-  bool hidden = said ? display == CSS_NONE : m->nodes[n].count && make_attribute(b, n, A_HIDDEN).at;
-  hidden |= word(d, CSS_VISIBILITY) == CSS_HIDDEN;
+  bool hidden = is_hidden(b, n, d);
   // A book that hides its notes counts on them being shown in place.
   bool note = (tag == TAG_ASIDE || hidden) && !b->aside && is_note(b, n) && led_to(b, n);
   if (hidden && !note) return;
@@ -610,7 +646,7 @@ static void enter(Maker *b, int32_t n) {
       }
     } [[fallthrough]];
     case TAG_IMG: case TAG_IMAGE: case TAG_OBJECT: case TAG_AUDIO: case TAG_VIDEO:
-      alone = is_alone(b, n) || (said && display == CSS_BLOCK);
+      alone = !lifting && (is_alone(b, n) || (said && display == CSS_BLOCK));
       picture = picture_of(b, n, tag, alone);
       if (picture || tag == TAG_IMG || tag == TAG_IMAGE || tag == TAG_SVG) { o.next = -1; o.block = picture && alone; }
       break;
@@ -624,26 +660,26 @@ static void enter(Maker *b, int32_t n) {
     default: break;
   }
 
-  // Beside the text: at a paragraph's start, or a block of its own, and only in the open.
-  bool open_air = !b->vertical && b->beside < 0 && b->cell < 0 && !b->t.on && !b->aside && !note && o.role == FLOW;
-  CssWord floats = open_air && tag != TAG_BODY && tag != TAG_HR && tag != TAG_BR ? word(d, CSS_FLOAT) : CSS_NONE;
-  if (floats == CSS_LEFT || floats == CSS_RIGHT) {
-    float share, size;
+  if (!b->open.count) o.block = true;                           // a page without a body has its first element for one
+  if (lifting && !note) {
+    CssWord floats = word(d, CSS_FLOAT);
+    float share, size, usual = b->open.count ? top(b)->c.text.size : b->look->size;
     make_how_wide(b, d->is[CSS_WIDTH], picture ? make_attribute(b, n, A_WIDTH) : AZA_NONE, c->text.size, &share, &size);
-    o.floats = share <= 0.75f && !(picture && alone) && (o.block || !b->is_open);
-    if (o.floats) {
-      o.cap = !o.block && !picture && few_letters(m, n);
-      if (o.cap) {
-        c->text.size = bounded(size_of(b, d->is[CSS_SIZE], top(b)->c.text.size, c->text.size), b->look->size * 0.55f, b->look->size * CAP_MOST);
+    o.floats = true;
+    // A few letters much larger than the text are its first ones; smaller ones are the number of a line or a verse.
+    o.cap = !o.block && !picture && (c->right_to_left == 1 ? floats == CSS_RIGHT : floats == CSS_LEFT) && few_letters(m, n);
+    if (o.cap) {
+      float large = bounded(size_of(b, d->is[CSS_SIZE], usual, c->text.size), b->look->size * 0.55f, b->look->size * CAP_MOST);
+      if ((o.cap = large > usual * 1.25f)) {
+        c->text.size = large;
         c->style = -1;
       }
-      make_finish(b);
-      make_begin_float(b, floats == CSS_RIGHT, o.cap ? 0 : share, o.cap ? 0 : size);
-      o.paragraph = (int32_t)b->paragraphs.count;
-      o.block = true;
-      c->first = 0;
-      c->left = c->right = 0;
     }
+    make_begin_float(b, floats == CSS_RIGHT, o.cap ? 0 : share, o.cap ? 0 : size, c);
+    o.paragraph = (int32_t)b->paragraphs.count;
+    o.block = true;
+    c->first = 0;
+    c->left = c->right = 0;
   }
   if (note) {
     make_finish(b);
@@ -654,7 +690,7 @@ static void enter(Maker *b, int32_t n) {
     b->aside = o.aside = o.block = true;
     c->left = c->right = c->first = 0;
   }
-  if (!o.floats && has_word(d, CSS_CLEAR)) { CssWord k = word(d, CSS_CLEAR); if (o.block) b->clear |= k == CSS_LEFT ? 1 : k == CSS_RIGHT ? 2 : k == CSS_BOTH ? 3 : 0; }
+  if (has_word(d, CSS_CLEAR)) { CssWord k = word(d, CSS_CLEAR); if (o.block) b->clear |= k == CSS_LEFT ? 1 : k == CSS_RIGHT ? 2 : k == CSS_BOTH ? 3 : 0; }
 
   if (o.block) {
     bool cell = o.role == CELL;
@@ -677,9 +713,7 @@ static void enter(Maker *b, int32_t n) {
         if (o.role == TABLE) {
           c->first = 0;
           make_finish(b);
-          // In one that is a table for certain it's blocks, as its rows and cells are then.
-          if (b->t.on && b->t.told) o.role = FLOW;
-          else make_begin_table(b, n, c, d);
+          if (!make_begin_table(b, n, c, d)) o.role = FLOW;     // blocks, as its rows and cells are then
         }
         else if (b->t.on && o.role == PART && tag != TAG_COLGROUP) make_begin_group(b, tag == TAG_THEAD);
         else if (b->t.on && o.role == ROW) make_begin_row(b);
@@ -689,7 +723,7 @@ static void enter(Maker *b, int32_t n) {
     if (c->heading && b->t.on && b->cell >= 0) b->t.headed = true;
     // Pages.
     CssWord before = word(d, CSS_BREAK_BEFORE), after = word(d, CSS_BREAK_AFTER);
-    if (!note && before == CSS_ALWAYS && b->cell < 0 && b->beside < 0) b->page = true;
+    if (!note && before == CSS_ALWAYS && make_cell(b) < 0 && b->beside < 0) b->page = true;
     if (before == CSS_AVOID && !b->is_open && b->paragraphs.count) b->paragraphs.items[b->paragraphs.count - 1].with_next = true;
     o.breaks_after = after == CSS_ALWAYS;
     o.joins_after = after == CSS_AVOID || o.role == CAPTION;
@@ -706,6 +740,13 @@ static void enter(Maker *b, int32_t n) {
     if (ground != c->text.ground) { c->text.ground = ground; c->style = -1; }
   }
   if (picture && alone && !o.floats) c->align = CSS_CENTER;
+  o.flex = display == CSS_FLEX;
+  if (!o.block) {
+    CssValue wide = d->is[CSS_WIDTH];
+    if (b->open.count && top(b)->flex) b->apart = 2;
+    o.apart = word(d, CSS_POSITION) == CSS_AWAY || (display == CSS_INLINE_BLOCK && !picture && wide.kind == CSS_LENGTH && wide.number > 0);
+    if (o.apart && !b->apart) b->apart = 1;
+  }
 
   // What a list says for its items.
   if ((o.list = (tag == TAG_OL || tag == TAG_UL) && o.block)) {
@@ -758,10 +799,13 @@ static void enter(Maker *b, int32_t n) {
   if (o.block) b->block = (int32_t)b->open.count - 1;
   c = &me->c;
 
+  CssDeclared kept;
   if ((tag == TAG_LI && (o.block || display == CSS_LIST_ITEM)) || (said && display == CSS_LIST_ITEM)) {
     const Open *list = NULL;
+    kept = *d;
+    if (o.next >= 0 && b->beside < 0) look_ahead(b, o.next);    // before its bullet
     if (b->open.count > 1) list = &b->open.items[b->open.count - 2];
-    put_marker(b, n, d, list);
+    put_marker(b, n, d = &kept, list);
     me = top(b);
     c = &me->c;
   }
@@ -804,6 +848,7 @@ static void leave(Maker *b) {
     make_put(b, make_quotation(name) + (c->quotes & 1) * 2 + 1, 1, c, false);
   }
   if (o->after >= 0) make_put_utf8(b, css_text(b->sheet, o->after), c, true);
+  if (o->apart && !b->apart) b->apart = 1;
   if (o->ruby) {
     Ruby *r = &b->ruby.items[b->ruby.count - 1];
     make_close_anonymous(b, r);
@@ -833,6 +878,7 @@ static void leave(Maker *b) {
   }
   if (o->floats) {
     if (o->cap && (int32_t)b->paragraphs.count == b->floats.items[b->beside].paragraphs.from + 1) b->paragraphs.items[b->paragraphs.count - 1].cap = true;
+    b->floats.items[b->beside].below = bounded(o->below, 0, c->text.size * 2);
     make_end_float(b);
   }
   if (o->aside) {
@@ -844,12 +890,16 @@ static void leave(Maker *b) {
   b->open.count--;
 }
 
-static void walk(Maker *b, int32_t root) {
-  enter(b, root);
-  while (b->open.count) {
+// Goes on until everything that was opened since is closed.
+static void go(Maker *b, size_t open) {
+  while (b->open.count > open) {
     Open *o = top(b);
     int32_t child = o->next;
     if (child < 0) { leave(b); continue; }
+    if (child >= b->looked && b->beside < 0 && !b->is_open) {
+      look_ahead(b, child);
+      o = top(b);
+    }
     o->next = o->single ? -1 : b->m->nodes[child].next;
     if (b->m->nodes[child].name) { enter(b, child); continue; }
     if ((o->role == TABLE || o->role == PART || o->role == ROW) && blank_text(b->m, child)) continue;
@@ -861,6 +911,73 @@ static void walk(Maker *b, int32_t root) {
     }
     make_text(b, child, o);
   }
+}
+
+// What floats in the paragraph that may begin at a node is set before it, wherever in its text it is: only there does it have lines beside it.
+static void look_ahead(Maker *b, int32_t child) {
+  if (child < b->looked) return;
+  const ReadMarkup *m = b->m;
+  const Open *o = top(b);
+  int32_t end = m->nodes[b->open.items[b->block].node].end, in = o->node;
+  bool any = css_floats(b->memory), begun = false;
+  const size_t lifted = b->lifted.count;
+  if (!any && b->attribute[A_STYLE] < 0) { b->looked = m->count; return; }   // nothing floats in here
+  if (b->vertical || b->aside || o->c.math || o->ruby || o->single || (b->t.on && b->cell < 0)) { b->looked = child + 1; return; }
+  int32_t k = child;
+  while (k < end) {
+    const ReadNode *node = &m->nodes[k];
+    int32_t tag = node->name;
+    if (!tag) { begun |= !blank_text(m, k++); continue; }
+    if (read_tag_hidden(tag) || tag == TAG_RUBY || tag == TAG_MATH || tag == b->element[E_SWITCH]) { k = node->end; continue; }
+    if (!any && !(node->count && make_attribute(b, k, A_STYLE).at)) {
+      if (read_tag_block(tag) || tag == TAG_TD || tag == TAG_TH) break;
+      bool picture = tag == TAG_IMG || tag == TAG_SVG || tag == TAG_IMAGE;
+      begun |= picture;
+      k = picture ? node->end : k + 1;
+      continue;
+    }
+    const CssDeclared *d = css_declared(b->memory, k);
+    if (is_hidden(b, k, d)) { k = node->end; continue; }
+    if (is_note(b, k)) break;
+    if (may_float(b, k, d, begun)) {
+      // As if all it is in had been opened.
+      int32_t up[LOOKED_MOST], deep = 0, at = node->parent;
+      for (; at >= 0 && at != in && deep < LOOKED_MOST; at = m->nodes[at].parent) up[deep++] = at;
+      if (at == in) {
+        size_t open = b->open.count, floats = b->floats.count;
+        const Context kept = top(b)->c;
+        const int32_t children = top(b)->children;
+        Context c = kept;
+        while (deep) { int32_t n = up[--deep]; style(b, n, m->nodes[n].name, &c, css_declared(b->memory, n)); }
+        top(b)->c = c;
+        const typeof(b->first_letter) letter = b->first_letter;
+        const uint8_t clear = b->clear;
+        b->first_letter.block = -1;
+        b->lifting = true;
+        enter(b, k);
+        b->lifting = false;
+        go(b, open);
+        b->first_letter = letter;
+        b->clear = clear;
+        top(b)->c = kept;
+        top(b)->children = children;
+        AZA_PUSH(&b->lifted, ((Lifted){k, b->floats.count > floats ? (int32_t)floats : -1}));
+        k = m->nodes[k].end;
+        continue;
+      }
+    }
+    if (is_block(tag, d, FLOW)) break;
+    bool picture = tag == TAG_IMG || tag == TAG_SVG || tag == TAG_IMAGE;
+    begun |= picture;
+    k = picture ? node->end : k + 1;
+  }
+  for (size_t i = lifted; i < b->lifted.count; i++) if (b->lifted.items[i].is >= 0) b->floats.items[b->lifted.items[i].is].inside = begun;
+  b->looked = k > child ? k : child + 1;
+}
+
+static void walk(Maker *b, int32_t root) {
+  enter(b, root);
+  go(b, 0);
   make_finish(b);
   for (size_t k = 0; k < b->waiting.count; k++) b->starts[b->waiting.items[k]] = b->length;
 }
@@ -870,6 +987,10 @@ static void walk(Maker *b, int32_t root) {
 static int by_base(const void *a, const void *b) {
   const ReadRuby *x = a, *y = b;
   return x->base.from != y->base.from ? (x->base.from > y->base.from) - (x->base.from < y->base.from) : (x->base.to < y->base.to) - (x->base.to > y->base.to);
+}
+static int by_start(void *starts, const void *a, const void *b) {
+  int32_t x = *(const int32_t *)a, y = *(const int32_t *)b, p = ((const int32_t *)starts)[x], q = ((const int32_t *)starts)[y];
+  return p != q ? (p > q) - (p < q) : (x > y) - (x < y);
 }
 static int by_id(const void *a, const void *b) {
   const ReadNamed *x = a, *y = b;
@@ -969,15 +1090,16 @@ const ReadChapter *read_chapter(const ReadEpub *book, int32_t part, const ReadMa
   // The body, with what its <html> hands down to it.
   int32_t root = -1;
   for (int32_t k = 0; k < m->count && root < 0; k++) if (m->nodes[k].name == TAG_BODY) root = k;
-  bool vertical = false;
-  for (int32_t k = root < 0 ? 0 : root, n = k; n >= 0 && !vertical; n = m->nodes[n].parent) vertical = word(css_declared(b->memory, n), CSS_WRITING) == CSS_VERTICAL_RL;
-  if (root >= 0 && !vertical) {
+  CssWord way = CSS_NONE;
+  for (int32_t n = root < 0 ? 0 : root; n >= 0 && !(way == CSS_VERTICAL_RL || way == CSS_VERTICAL_LR); n = m->nodes[n].parent) way = word(css_declared(b->memory, n), CSS_WRITING);
+  if (root >= 0 && !(way == CSS_VERTICAL_RL || way == CSS_VERTICAL_LR)) {
     // Many books say it on the one element that holds the page.
     int32_t only = -1, count = 0;
     for (int32_t k = m->nodes[root].first; k >= 0 && count < 2; k = m->nodes[k].next) if (m->nodes[k].name) { only = k; count++; }
-    vertical = count == 1 && word(css_declared(b->memory, only), CSS_WRITING) == CSS_VERTICAL_RL;
+    if (count == 1) way = word(css_declared(b->memory, only), CSS_WRITING);
   }
-  b->vertical = c->vertical = vertical;
+  b->from_left = c->from_left = way == CSS_VERTICAL_LR;
+  b->vertical = c->vertical = way == CSS_VERTICAL_RL || way == CSS_VERTICAL_LR;
   if (root > 0) {
     Open html = {.node = 0, .next = -1, .c = first_context(look), .frame = -1, .box = -1, .outer = -1, .after = -1, .element = -1, .marks_text = -1, .block = true};
     style(b, 0, m->nodes[0].name, &html.c, css_declared(b->memory, 0));
@@ -986,6 +1108,7 @@ const ReadChapter *read_chapter(const ReadEpub *book, int32_t part, const ReadMa
     b->block = 0;
   }
   walk(b, root < 0 ? 0 : root);
+  make_place(b);
   if (root > 0) b->ends[0] = -1;   // it isn't shown: its body is
 
   if (b->rubies.count > 1) qsort(b->rubies.items, b->rubies.count, sizeof(ReadRuby), by_base);
@@ -1022,6 +1145,7 @@ const ReadChapter *read_chapter(const ReadEpub *book, int32_t part, const ReadMa
   if (b->named.count) { ReadNamed *to = AZA_PUTS(arena, ReadNamed, b->named.count); memcpy(to, b->named.items, b->named.count * sizeof *to); made->named = to; }
   int32_t *begun = AZA_PUTS(arena, int32_t, nodes), count = 0;
   for (int32_t k = 0; k < m->count; k++) if (c->starts[k] >= 0) begun[count++] = k;
+  if (b->lifted.count) qsort_r(begun, (size_t)count, sizeof *begun, (void *)c->starts, by_start);
   made->begun = begun;
   made->begun_count = count;
   find_notes(b, c);
@@ -1040,6 +1164,9 @@ const ReadChapter *read_chapter(const ReadEpub *book, int32_t part, const ReadMa
   free(b->languages.items);
   free(b->targets.items);
   free(b->style_table);
+  free(b->placed.items);
+  free(b->around.items);
+  free(b->lifted.items);
   free(b);
   return c;
 }

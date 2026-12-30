@@ -212,6 +212,125 @@ static void floats(void) {
   free(p);
 }
 
+typedef struct { float left, right, top, foot; } Stands;
+static Stands stand(const Made *m, int32_t from, int32_t to) {
+  Stands s = {INFINITY, -INFINITY, INFINITY, -INFINITY};
+  for (int32_t k = m->s->firsts[from]; k < m->s->firsts[to]; k++) {
+    const ReadLine *l = &m->lines[k];
+    s = (Stands){read_least(s.left, l->x), read_most(s.right, l->x + l->width), read_least(s.top, l->y), read_most(s.foot, l->y + l->height)};
+  }
+  return s;
+}
+// No line lies on what stands at the side, of all that is on a page.
+static void none_covered(const Made *m) {
+  int bad = 0;
+  for (int32_t p = 0; p < m->page_count; p++) {
+    ReadSpan in = m->pages[p].columns[0];
+    for (int32_t a = in.from; a < in.to; a++) {
+      for (int32_t b = a + 1; b < in.to && b < a + 64; b++) {
+        const ReadLine *x = &m->lines[a], *y = &m->lines[b];
+        bad += x->x < y->x + y->width - 6 && y->x < x->x + x->width - 6 && x->y < y->y + y->height - 1 && y->y < x->y + x->height - 1;
+      }
+    }
+  }
+  CHECK_INT(bad, 0);
+}
+
+static void at_the_side(void) {
+  char *p = made_prose(700);
+  static const char *const css = ".l { float: left; width: 30%; margin: 0 } .r { float: right; width: 30%; margin: 0 } .c { clear: right } p { margin: 0 } .box { border: 1px solid; padding: 8px } td { border: 1px solid }";
+  AzaBuf t = {0};
+  // In the middle of a paragraph: beside the words it stands in.
+  aza_add_format(&t, "<p>%.300s <span class=\"r\">A few words more</span> %s</p>", p, p);
+  Made m = made_one(t.at, css, NULL);
+  made_check(m.s);
+  none_covered(&m);
+  CHECK_INT(m.c->float_count, 1);
+  Stands side = stand(&m, 0, 1);
+  const ReadLine *first = &m.lines[m.s->firsts[1]], *near = &m.lines[set_line_of(m.s, m.c->floats[0].from)];
+  CHECK(first->y < side.top && fabsf(near->y - side.top) < near->height && first->x + first->width > side.left);
+  made_end(&m);
+  // One at each side where there is no room between them, two at one side, and one that asks to be below the last.
+  static const char *const pairs[][2] = {{"l", "r"}, {"r", "r"}, {"r", "r c"}, {"l", "l"}};
+  for (int k = 0; k < 4; k++) {
+    aza_clear(&t);
+    aza_add_format(&t, "<div class=\"%s\"><p>One of some words that stand here</p></div><div class=\"%s\"><p>Two of some words that stand here</p></div><p>%s</p><p>%s</p>", pairs[k][0], pairs[k][1], p, p);
+    for (int wide = 0; wide < 2; wide++) {
+      m = made_with((MadeBook){.bodies = {t.at}, .css = css}, NULL, wide ? read_geometry(700, 740, 26, 18, true, false, READ_MEASURE) : made_phone(), false);
+      made_check(m.s);
+      none_covered(&m);
+      Stands a = stand(&m, 0, 1), b = stand(&m, 1, 2);
+      CHECK(a.top < 12 && (k == 2 || !wide ? b.top >= a.foot - 1 : fabsf(b.top - a.top) < 1));
+      CHECK(m.lines[m.s->firsts[2]].y < a.foot);
+      made_end(&m);
+    }
+  }
+  // In a frame, in a cell, in a list: never past the edges of what it is in, nor on its bullet.
+  aza_clear(&t);
+  aza_add_format(&t, "<div class=\"box\"><div class=\"l\"><p>In a frame</p></div><p>%.90s</p></div><table><tr><td><span class=\"r\">Cell</span>%.200s</td><td>x</td></tr></table><ul><li><span class=\"l\">Item of it</span>%.200s</li></ul>", p, p, p);
+  m = made_one(t.at, css, NULL);
+  made_check(m.s);
+  none_covered(&m);
+  CHECK_INT(m.c->float_count, 3);
+  const SetPlate *frame = &m.s->plates[0];
+  Stands in = stand(&m, 0, 1), words = stand(&m, 1, 2);
+  CHECK(in.left >= frame->x + 8 && words.left >= frame->x + 8 && in.top >= frame->y + 8 && read_most(in.foot, words.foot) <= frame->y + frame->h - 7);
+  made_end(&m);
+  aza_free(&t);
+  free(p);
+}
+
+static void inner_tables(void) {
+  Made m = made_one("<table><tr><th>Harbour</th><th>By day</th></tr><tr><td>North pier</td><td>High:<table><tr><td>Mon</td><td>04:12</td></tr><tr><td>Tue</td><td>05:01</td></tr></table>and that is all</td></tr></table>",
+                    "td, th { border: 1px solid }", NULL);
+  made_check(m.s);
+  CHECK_INT(m.c->table_count, 2);
+  // Its rows stand under one another, its cells beside one another, all within the cell round them.
+  const ReadLine *l = m.lines;
+  int32_t mon = m.s->firsts[4], tue = m.s->firsts[6];
+  CHECK(l[mon].y == l[mon + 1].y && l[mon + 1].x > l[mon].x + l[mon].width && l[tue].y > l[mon].y && l[tue].x == l[mon].x && l[mon].x > l[m.s->firsts[2]].x);
+  CHECK(l[m.s->firsts[8]].y > l[tue].y);
+  made_end(&m);
+  // Twelve months of numbers: small, but a table still, and no number broken.
+  AzaBuf t = {0};
+  aza_add_text(&t, "<table><tr><th>Station</th>");
+  for (int k = 0; k < 12; k++) aza_add_format(&t, "<th>%s</th>", k % 2 ? "September" : "February");
+  aza_add_text(&t, "</tr><tr><td>Pier</td>");
+  for (int k = 0; k < 12; k++) aza_add_format(&t, "<td>%d.%d0</td>", k % 10, (k * 7) % 10);
+  aza_add_text(&t, "</tr></table>");
+  m = made_one(t.at, NULL, NULL);
+  made_check(m.s);
+  CHECK(m.s->firsts[m.c->paragraph_count] - m.s->firsts[14] == 12 && m.lines[m.s->firsts[14]].y == m.lines[m.line_count - 1].y);
+  made_end(&m);
+  aza_free(&t);
+}
+
+static void even_lines(void) {
+  Made m = made_one("<p>The word for it in Greek is λιμήν, in Russian гавань, in Sanskrit नौका, in Hebrew נמל and in Japanese 港, and all of them are <code>on one page</code> with <b>heavy</b> and <i>slanted</i> ones, more or less, until the end of it is come to at last.</p>"
+                    "<pre>  Mon.   04.12    16.40    fair\n  Tues.  05.01    17.22    fair, then not</pre>", NULL, NULL);
+  made_check(m.s);
+  int32_t n = m.s->firsts[1];
+  CHECK(n > 4);
+  for (int32_t k = 1; k + 1 < n; k++) CHECK(fabsf((m.lines[k].y + m.lines[k].top) - (m.lines[k - 1].y + m.lines[k - 1].top) - (m.lines[1].y + m.lines[1].top - m.lines[0].y - m.lines[0].top)) < .01f);
+  // What is written out in columns keeps its lines, smaller.
+  CHECK_INT(m.line_count - n, 2);
+  made_end(&m);
+}
+
+static void to_the_right(void) {
+  static const char *const body = "<p>ᠬᠡᠷᠡᠮ ᠦᠨ ᠰᠠᠬᠢᠭᠤᠯ ᠴᠠᠭ ᠢᠶᠠᠨ ᠡᠷᠲᠡ ᠲᠣᠭᠲᠠᠭᠠᠪᠠ᠃ ᠰᠠᠯᠬᠢ ᠳᠠᠯᠠᠢ ᠠᠴᠠ ᠢᠷᠡᠪᠡ᠂ ᠬᠡᠨ ᠴᠦ ᠮᠡᠳᠡᠭᠰᠡᠨ ᠦᠭᠡᠢ᠃ ᠬᠡᠷᠡᠮ ᠦᠨ ᠰᠠᠬᠢᠭᠤᠯ ᠴᠠᠭ ᠢᠶᠠᠨ ᠡᠷᠲᠡ ᠲᠣᠭᠲᠠᠭᠠᠪᠠ᠃ ᠰᠠᠯᠬᠢ ᠳᠠᠯᠠᠢ ᠠᠴᠠ ᠢᠷᠡᠪᠡ᠂ ᠬᠡᠨ ᠴᠦ ᠮᠡᠳᠡᠭᠰᠡᠨ ᠦᠭᠡᠢ᠃</p>";
+  Made m = made_one(body, "html { writing-mode: vertical-lr }", "mn");
+  made_check(m.s);
+  CHECK(m.line_count > 1);
+  const ReadLeaf *l = read_setting_leaf(m.s, 0);
+  ReadBox a = l->way->caret(l, 0), b = l->way->caret(l, m.lines[1].start);
+  CHECK(l->vertical && b.x > a.x + a.w - 1 && fabsf(a.y - b.y) < 1 && a.x < 60);
+  bool on;
+  CHECK(l->way->under(l, b.x + b.w / 2, b.y + 2, &on) == m.lines[1].start && on);
+  aza_snap_drop(l);
+  made_end(&m);
+}
+
 static void frames(void) {
   char *p = made_prose(2600);
   AzaBuf t = {0};
@@ -275,6 +394,7 @@ static void some(AzaBuf *t, int depth) {
         else if (w == 1) aza_add_text(t, "<i>so</i>");
         else if (w == 2) aza_add_text(t, "<ruby>海<rt>わだつみ</rt></ruby>");
         else if (w == 3) aza_add_text(t, "<span style=\"letter-spacing: .1em\">wide</span>");
+        else if (w == 4) aza_add_format(t, "<span style=\"float: %s; width: %u%%; clear: %s\">a side</span>", roll(2) ? "left" : "right", roll(80), roll(3) ? "none" : "both");
         else aza_add_text(t, words[w % 14]);
         if (roll(12)) aza_add_text(t, " ");
       }
@@ -372,6 +492,10 @@ int main(void) {
   from_the_right();
   tables();
   floats();
+  at_the_side();
+  inner_tables();
+  even_lines();
+  to_the_right();
   frames();
   readings();
   anything();

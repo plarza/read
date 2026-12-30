@@ -10,7 +10,8 @@
 // Threads. A call from outside takes `lock` for a few microseconds: it changes what's in memory, publishes a snapshot and puts what it did in the queue. The
 // library's thread writes the queue and then reads what the store says about the rows that were touched, by us or by another device, so that nothing it reads is
 // older than what it wrote; what was done meanwhile is still in the queue, and is done again over what was read. Files, words, searches and the account have
-// threads of their own. No lock is held during a read, a write, a request or a callback, and none is taken while another is held but `lock` before a pool's.
+// threads of their own. No lock is held during a read, a write, a request or a callback, and none is taken while another is held but `lock` before a pool's,
+// and the account's own three before `lock`: those are held through a request and the Keychain.
 #pragma once
 #include "account/aza.h"
 #include "data.h"

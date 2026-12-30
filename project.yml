@@ -5,55 +5,100 @@ options:
     iOS: "27.0"
     macOS: "27.0"
   createIntermediateGroups: true
-packages:
-  # Unpacked by Libraries/deps.sh until it's published.
-  AzaUI: { path: Libraries/.deps/ui }
-  # `cargo xtask apple` in Libraries: Read's data, aza-sync, aza-store and AzaKit in one library. The folder's name makes it
-  # AzaUI's AzaKit too.
-  Libraries: { path: Libraries/Apple/protocol }
-  # The engine that sets a book's pages.
-  Core: { path: Core }
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
     CODE_SIGN_STYLE: Automatic
-    SWIFT_VERSION: "6.0"
-    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    SWIFT_APPROACHABLE_CONCURRENCY: YES
-    MARKETING_VERSION: "2.0"
+    MARKETING_VERSION: "3.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
+    GCC_C_LANGUAGE_STANDARD: gnu23
+    CLANG_ENABLE_OBJC_ARC: YES
+    CLANG_ENABLE_MODULES: NO
+    # Several files are called the same in different folders: each finds its own beside it, as with make.
+    USE_HEADERMAP: NO
+    HEADER_SEARCH_PATHS: ["$(SRCROOT)/hosts", "$(SRCROOT)/ui", "$(SRCROOT)/core", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts", "$(SRCROOT)/.deps/protocol/c"]
+    # What is said about the code is said where it is written: core/Makefile and tests/ui/Makefile.
+    GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+    ONLY_ACTIVE_ARCH: YES
+    ARCHS: arm64
     DEAD_CODE_STRIPPING: YES
+    # The names of functions are in the dSYM, for a crash to be read by.
+    DEPLOYMENT_POSTPROCESSING[config=Release]: YES
+    STRIP_STYLE[config=Release]: non-global
+    GCC_OPTIMIZATION_LEVEL[config=Release]: "2"
+    GCC_OPTIMIZATION_LEVEL[config=Debug]: "1"
+    ENABLE_DEBUG_DYLIB: NO
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+targetTemplates:
+  Read:
+    type: application
+    scheme: {}
+    sources:
+      - hosts/host.m
+      - hosts/gpu.m
+      - hosts/checks.m
+      - hosts/AppIcon.icon
+      - path: ui
+        includes: ["*.c"]
+      # The core, on libaza.
+      - path: core
+        includes: ["book/*.c", "page/*.c", "page/*.m", "pdf/*.c", "library/*.c", "library/*.m", "reading/*.c"]
+      - path: .deps/protocol/c
+        includes: ["base/*.c", "base/*.m", "store/*.c", "sync/*.c", "crypto/*.c", "account/*.c", "account/*.m"]
+      - path: .deps/ui/engine/src
+        includes: ["*.c"]
+      - path: .deps/ui/engine/hosts
+        includes: ["*.m"]
+      - path: .deps/ui/engine/assets/SF.ttf
+        buildPhase: resources
+    postCompileScripts:
+      - name: Shaders
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: Accelerate.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreText.framework
+      - sdk: ImageIO.framework
+      - sdk: Metal.framework
+      - sdk: Network.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: libsqlite3.tbd
+      - sdk: libicucore.tbd
+      - sdk: libz.tbd
 targets:
   Read-iOS:
-    type: application
-    preBuildScripts:
-      - name: Icons
-        script: "$SRCROOT/scripts/icons.sh"
-        basedOnDependencyAnalysis: false
+    templates: [Read]
     platform: iOS
     sources:
-      - path: Shared
-      - path: iOS
+      - hosts/ios.m
     dependencies:
-      - package: AzaUI
-      - package: Core
-        product: ReadCore
-      - package: Libraries
-        products: [AzaKit, AzaStore, AzaSync, ReadLibrary]
+      - sdk: UIKit.framework
+      - sdk: CoreMotion.framework
+      - sdk: PhotosUI.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.read
         PRODUCT_NAME: Read
         TARGETED_DEVICE_FAMILY: "1,2"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
-      path: iOS/Info.plist
+      path: hosts/ios.plist
       properties:
         CFBundleDisplayName: Read
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: App
         UIApplicationSupportsIndirectInputEvents: true
         # ProMotion: without this, iPhone caps the app's animations at 60 Hz.
         CADisableMinimumFrameDurationOnPhone: true
@@ -63,7 +108,7 @@ targets:
         LSApplicationCategoryType: public.app-category.books
         # Books open here from Files, AirDrop and other apps' share sheets, and are copied into the library.
         LSSupportsOpeningDocumentsInPlace: false
-        CFBundleDocumentTypes:
+        CFBundleDocumentTypes: &types
           - CFBundleTypeName: EPUB
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -72,110 +117,59 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [com.adobe.pdf]
-        CFBundleURLTypes:
+        CFBundleURLTypes: &addresses
           - CFBundleURLName: network.aza.read
             CFBundleURLSchemes: [network-aza-read]
     entitlements:
-      path: iOS/Read.entitlements
+      path: hosts/ios.entitlements
       properties:
         # aza sign-ins come back as universal links to read.aza.network/aza.
         com.apple.developer.associated-domains:
           - applinks:read.aza.network
   Read-macOS:
-    type: application
-    preBuildScripts:
-      - name: Icons
-        script: "$SRCROOT/scripts/icons.sh"
-        basedOnDependencyAnalysis: false
+    templates: [Read]
     platform: macOS
     sources:
-      - path: Shared
-      - path: macOS
+      - hosts/mac.m
     dependencies:
-      - package: AzaUI
-      - package: Core
-        product: ReadCore
-      - package: Libraries
-        products: [AzaKit, AzaStore, AzaSync, ReadLibrary]
+      - sdk: AppKit.framework
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.read
         PRODUCT_NAME: Read
-        CODE_SIGN_ENTITLEMENTS: macOS/Read.entitlements
         ENABLE_HARDENED_RUNTIME: YES
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
-      path: macOS/Info.plist
+      path: hosts/mac.plist
       properties:
         CFBundleDisplayName: Read
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.books
-        CFBundleDocumentTypes:
-          - CFBundleTypeName: EPUB
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
-            LSItemContentTypes: [org.idpf.epub-container]
-          - CFBundleTypeName: PDF
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
-            LSItemContentTypes: [com.adobe.pdf]
-        CFBundleURLTypes:
-          - CFBundleURLName: network.aza.read
-            CFBundleURLSchemes: [network-aza-read]
+        CFBundleDocumentTypes: *types
+        CFBundleURLTypes: *addresses
     entitlements:
-      path: macOS/Read.entitlements
+      path: hosts/mac.entitlements
       properties:
         com.apple.security.app-sandbox: false
-  # Copies a Readest library into Read's (mise run import-readest).
-  read-import:
-    type: tool
-    platform: macOS
-    sources:
-      - path: Shared/Core
-        excludes: [AccountSync.swift, OldNode.swift, Pace.swift]
-      - path: tools/import-readest
-    dependencies:
-      - package: Core
-        product: ReadCore
-      - package: Libraries
-        products: [AzaKit, AzaStore, AzaSync, ReadLibrary]
-    settings:
-      base:
-        PRODUCT_NAME: read-import
-        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.import
-        CODE_SIGN_IDENTITY: "-"
-        CODE_SIGNING_ALLOWED: NO
-  ReadUITests:
+  # What only real fingers show.
+  Hands:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: tests/UI
+      - tests/hands
     dependencies:
       - target: Read-iOS
-      - package: AzaUI
-        product: UITestSupport
     settings:
       base:
-        # XCTestCase's overrides are nonisolated, so tests can't default to the main actor.
-        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
-        SWIFT_VERSION: "5.0"
-        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.hands
         TEST_TARGET_NAME: Read-iOS
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1,2"
+        CLANG_ENABLE_MODULES: YES
 schemes:
-  Read-iOS:
+  Hands:
     build:
       targets:
-        Read-iOS: all
+        Hands: [test]
     test:
-      targets: [ReadUITests]
-  Read-macOS:
-    build:
-      targets:
-        Read-macOS: all
-  read-import:
-    build:
-      targets:
-        read-import: all
+      targets: [Hands]

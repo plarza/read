@@ -923,7 +923,7 @@ typedef struct {
   float *carets;
   float pen, ascent, descent;
   int32_t from;                                                 // of the span in its chapter
-  bool vertical;
+  bool vertical, alone;                                         // alone: nothing is added to the last run
 } Line;
 
 static void tall(Line *l, int32_t font, bool stands) {
@@ -932,11 +932,12 @@ static void tall(Line *l, int32_t font, bool stands) {
   l->ascent = read_most(l->ascent, l->vertical ? half : f->metrics.ascent);
   l->descent = read_most(l->descent, l->vertical ? half : f->metrics.descent);
 }
-// The run that units from `from` on belong to: the last one if it is alike.
+// The run that units from `from` on belong to: the last one if it is alike, and has letters or spaces in it: a picture's, a tab's and a line break's are their own.
 static ReadShapedRun *run_for(Line *l, int32_t font, int32_t style, bool turned, bool right, int32_t from) {
   ReadShapedRun *r = l->runs.count ? &l->runs.items[l->runs.count - 1] : NULL;
-  if (r && r->font == font && r->style == style && r->turned == turned && r->right_to_left == right && r->span.to == l->from + from) return r;
+  if (r && !l->alone && r->font == font && r->style == style && r->turned == turned && r->right_to_left == right && r->span.to == l->from + from) return r;
   AZA_PUSH(&l->runs, ((ReadShapedRun){.font = font, .from = l->pen, .to = l->pen, .right_to_left = right, .turned = turned, .style = style, .span = {l->from + from, l->from + from}}));
+  l->alone = false;
   return &l->runs.items[l->runs.count - 1];
 }
 static void glyph(Line *l, ReadShapedRun *r, uint16_t is, float x, float y, int32_t unit) {
@@ -1207,6 +1208,7 @@ static const ReadShaped *one_way(Store *s, const uint16_t *units, int32_t n, int
         wide = tab > l.pen ? tab - l.pen : step > 0 ? (floorf(l.pen / step + .001f) + 1) * step - l.pen : 0;
       }
       AZA_PUSH(&l.runs, ((ReadShapedRun){.font = t->font, .from = l.pen, .to = l.pen + wide, .style = y->style, .span = {from + t->from, from + t->to}}));
+      l.alone = true;
       l.carets[t->from] = l.pen;
       l.pen += wide;
     }

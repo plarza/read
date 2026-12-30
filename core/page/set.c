@@ -1,23 +1,21 @@
-// A chapter for a column: its paragraphs broken into lines on every core, tables and what floats put in their places, and all of it stacked into pages or one
+// A chapter for a column: its paragraphs broken into lines on every core, tables (tables.c) and what floats (floats.c) put in their places, and all of it stacked into pages or one
 // tall column (pages.c).
 #include "set_inside.h"
 
 #include <os/lock.h>
 #include <stdlib.h>
 
-#include <CoreText/CoreText.h>
 #include <dispatch/dispatch.h>
 
 enum {
-  SHARE = 1 << 15,                                              // units a thread is worth waking for
+  SHARE = 1 << 13,                                              // units a thread is worth waking for
   SHARES = 64,
-  BESIDE = 32,                                                  // paragraphs that may stand beside one float
+  LONG = 1 << 18,                                               // units that take longer than a frame
+  SECTION = 1 << 15,                                            // and how many are at least in a section of such a chapter
+  BESIDE = 32,                                                  // so many paragraphs after a float are set with it: none is beside it any more after them
 };
-// What a column costs that ends in a block that should be whole; after a heading; and leaves a line alone.
-#define TOGETHER 30000.f
-#define APART 100000.f
-#define ALONE 10000.f
-#define SHORT_WORDS 9.f                                         // so many ems must be left beside a float
+
+#define SMALLER .625f                                           // as small as what is written out by hand may be made
 
 // ---- stacking
 
@@ -26,8 +24,9 @@ float set_begins(const SetShare *s, int32_t paragraph) {
   int32_t before = paragraph - 1;
   while (before >= 0 && all[before].aside) before--;
   if (before < 0) return 0;
+  if (s->cuts && s->cuts[paragraph]) return SET_SECTION;
   if (all[paragraph].page_before || all[before].page_after) return SET_BREAK;
-  return all[before].heading || all[before].with_next ? APART : 0;
+  return all[before].heading || all[before].with_next ? SET_APART : 0;
 }
 
 void set_stack(SetShare *s, int32_t number, float x, float gap, size_t line) {
@@ -38,10 +37,10 @@ void set_stack(SetShare *s, int32_t number, float x, float gap, size_t line) {
   for (int32_t k = 0; k < n; k++) {
     float cost = begins;
     if (k > 0) {
-      cost = p->heading ? APART : p->together ? TOGETHER : 0;
+      cost = set_goes_on(p);
       // The first line isn't left alone at a column's foot, nor the last at the next one's head. Of two they may be, if a page comes out a line longer for it.
-      if (k == 1) cost += n > 2 || begins >= APART ? ALONE : 5;
-      else if (k == n - 1) cost += ALONE;
+      if (k == 1) cost += n > 2 || begins >= SET_APART ? SET_ALONE : 5;
+      else if (k == n - 1) cost += SET_ALONE;
       if (lines[k - 1].hyphen) cost += 8;
     }
     lines[k].x += x;
@@ -53,175 +52,93 @@ void set_stack(SetShare *s, int32_t number, float x, float gap, size_t line) {
   }
 }
 
-// ---- what stands at the side
+// ---- pieces
 
-// How much larger a first letter is drawn so that it stands from the top of the first line's letters to the foot of a later one: `lines` of them.
-static float cap_scale(SetShare *s, int32_t cap, int32_t beside, const ReadLine *line, int32_t *lines) {
-  const ReadChapter *c = s->b.chapter;
-  float large = (float)CTFontGetCapHeight(read_font_ref(s->b.type, read_font(s->b.type, c, c->styled[read_chapter_styled(c, c->paragraphs[cap].span.from)].style)));
-  float small = (float)CTFontGetCapHeight(read_font_ref(s->b.type, read_font(s->b.type, c, c->paragraphs[beside].style)));
-  *lines = (int32_t)read_most(2, 1 + roundf((large - small) / line->height));
-  return ((float)(*lines - 1) * line->height + small) / read_most(1, large);
+void set_move(SetShare *s, const SetPiece *p, float x, float y) {
+  for (size_t i = p->line; i < s->b.lines.count; i++) s->b.lines.items[i].x += x, s->b.lines.items[i].y += y;
+  for (size_t i = p->cell; i < s->cells.count; i++) s->cells.items[i].x += x, s->cells.items[i].y += y;
+  for (int32_t k = p->paragraphs.from; s->lefts && k < p->paragraphs.to; k++) s->lefts[k] += x;
 }
 
-// A float and the paragraphs that run round it. What is beside it is one band with it; what goes on below are bands like any other. The paragraph after.
-static int32_t set_float(SetShare *s, int32_t number, int32_t limit) {
-  SetBreaker *b = &s->b;
-  const ReadChapter *c = b->chapter;
-  const ReadFloat *f = &c->floats[number];
-  int32_t from = f->paragraphs.from, at = f->paragraphs.to;
-  size_t line = b->lines.count;
-  bool cap = c->paragraphs[from].cap && at < limit && !c->paragraphs[at].aside;
-  float size = c->paragraphs[at < limit ? at : from].size, wide = f->wide > 0 ? f->wide * s->along : f->points, scale = 1, first_high = 0;
-  int32_t cap_lines = 0;
-  if (wide <= 0) {
-    for (int32_t p = from; p < at; p++) {
-      float least, most;
-      set_widths(b, p, s->along, &least, &most);
-      wide = read_most(wide, most + .5f);
-    }
-    if (!cap) wide = read_least(wide, s->along * .5f);
+void set_shrink(SetShare *s, const SetPiece *p, float scale) {
+  if (scale == 1) return;
+  set_scale(&s->b, p->line, scale);
+  for (size_t i = p->cell; i < s->cells.count; i++) {
+    SetCell *cell = &s->cells.items[i];
+    cell->x *= scale, cell->y *= scale, cell->w *= scale, cell->h *= scale;
   }
-  wide = read_least(wide, s->along);
-  if (cap) {
-    // How high the lines beside it will be.
-    size_t probe = b->lines.count;
-    set_paragraph(b, at, s->along, NULL);
-    ReadLine first = b->lines.items[probe];
-    scale = cap_scale(s, from, at, &first, &cap_lines);
-    first_high = first.height;
-    b->lines.count = b->fits.count = probe;
-    if (s->scales) s->scales[from] = scale;
-    set_paragraph(b, from, wide, NULL);
-    set_scale(b, line, scale);
-    s->firsts[from] = (int32_t)line;
-    // It takes the lines it stands beside, and nothing above or below them.
-    ReadLine *own = &b->lines.items[line];
-    own->y = 0;
-    own->height = (float)cap_lines * first_high;
-    own->top = first.top + (float)(cap_lines - 1) * first_high;
-    own->ascent = read_least(own->ascent, own->top);
-    own->descent = read_least(own->descent, own->height - own->top);
-    wide *= scale;
+  for (int32_t k = p->paragraphs.from; k < p->paragraphs.to; k++) s->scales[k] *= scale, s->lefts[k] *= scale;
+}
+
+void set_undo(SetShare *s, const SetPiece *p) {
+  s->b.lines.count = s->b.fits.count = p->line;
+  s->cells.count = p->cell;
+  for (int32_t k = p->paragraphs.from; k < p->paragraphs.to; k++) {
+    if (s->lefts) s->lefts[k] = 0;
+    if (s->scales) s->scales[k] = 1;
   }
-  float apart = cap ? size * .1f : size * .75f, left = s->along - wide - apart, high = 0;
-  bool block = at >= limit || c->paragraphs[at].beside >= 0 || c->paragraphs[at].cell >= 0 || c->paragraphs[at].clear || c->paragraphs[at].heading || left < size * SHORT_WORDS;
-  if (!cap) {
-    for (int32_t p = from; p < at; p++) {
-      size_t own = b->lines.count;
-      s->firsts[p] = (int32_t)own;
-      set_paragraph(b, p, wide, NULL);
-      if (p > from) high += c->paragraphs[p].before;
-      high += set_before(s, p);
-      for (size_t i = own; i < b->lines.count; i++) {
-        b->lines.items[i].y = high;
-        high += b->lines.items[i].height;
-      }
-      high += set_after(s, p);
-    }
-    if (!s->scroll && high > s->across * .5f) block = true;
-  } else {
-    high = (float)cap_lines * first_high;
-  }
-  if (block) {
-    // Nothing fits beside it: it stands between what is before and after it, where its side is.
-    if (cap && s->scales) s->scales[from] = 1;
-    b->lines.count = b->fits.count = line;
-    for (int32_t p = from; p < at; p++) {
-      size_t own = b->lines.count;
-      s->firsts[p] = (int32_t)own;
-      set_paragraph(b, p, wide, NULL);
-      set_stack(s, p, f->right ? s->along - wide : 0, c->paragraphs[p].before, own);
-    }
-    return at;
-  }
-  float shift = f->right ? s->along - wide : 0;
-  for (size_t i = line; i < b->lines.count; i++) b->lines.items[i].x += shift;
-  size_t band = s->bands.count;
-  float gap = read_most(c->paragraphs[from].before, c->paragraphs[at].before), y = 0;
-  AZA_PUSH(&s->bands, ((SetBand){.line = (int32_t)line, .gap = gap, .cost = set_begins(s, from), .table = -1}));
-  int32_t p = at;
-  while (p < limit && p < at + BESIDE && y < high - 1) {
-    const ReadParagraph *own = &c->paragraphs[p];
-    if (own->aside) {
-      s->firsts[p++] = (int32_t)b->lines.count;
-      continue;
-    }
-    if (p > at && (own->beside >= 0 || own->cell >= 0 || own->heading || own->page_before || (own->clear & (f->right ? 2 : 1)))) break;
-    if (p > at) y += own->before;
-    if (y >= high - 1) {
-      y -= own->before;
-      break;
-    }
-    y += set_before(s, p);
-    size_t first = b->lines.count;
-    s->firsts[p] = (int32_t)first;
-    SetRoom room = {.left = f->right ? 0 : wide + apart, .right = f->right ? wide + apart : 0};
-    if (cap && p == at) {
-      room.lines = cap_lines;
-    } else {
-      // As many lines as begin beside it: all of them are about as high as the first.
-      set_paragraph(b, p, s->along, NULL);
-      float one = b->lines.items[first].height;
-      b->lines.count = b->fits.count = first;
-      room.lines = (int32_t)ceilf((high - 1 - y) / read_most(1, one));
-    }
-    set_paragraph(b, p, s->along, &room);
-    size_t i = first;
-    for (; i < b->lines.count && y < high - 1; i++) {
-      b->lines.items[i].y = y;
-      y += b->lines.items[i].height;
-    }
-    if (i < b->lines.count) {
-      // The rest of it is below.
-      int32_t n = (int32_t)(b->lines.count - i);
-      for (int32_t k = 0; k < n; k++) {
-        ReadLine *l = &b->lines.items[i + (size_t)k];
-        l->y = 0;
-        float cost = (own->together ? TOGETHER : 0) + (k == n - 1 && (k > 0 || i - first > 1) ? ALONE : 0) + (l[-1].hyphen ? 8 : 0);
-        AZA_PUSH(&s->bands, ((SetBand){.line = (int32_t)i + k, .high = l->height + (k == n - 1 ? set_after(s, p) : 0), .cost = cost, .table = -1}));
-      }
-      p++;
-      break;
-    }
-    y += read_most(0, own->high - (float)(b->lines.count - first) * b->lines.items[first].height) + set_after(s, p);
-    p++;
-  }
-  s->bands.items[band].high = read_most(high, y);
-  return p;
+}
+
+int32_t set_table_at(const ReadChapter *c, int32_t cell, int32_t in) {
+  int32_t t = c->cells[cell].table;
+  while (c->tables[t].cell >= 0 && c->tables[t].cell != in) t = c->cells[c->tables[t].cell].table;
+  return t;
 }
 
 // ---- a share of the chapter
 
-static void set_share(SetShare *s) {
+// What the book has written out in columns by hand, a poem or a table, keeps its lines whole if letters somewhat smaller do it. The room at its sides stays: how far that moves it.
+static float set_by_hand(SetShare *s, int32_t p, float width) {
+  const ReadParagraph *own = &s->b.chapter->paragraphs[p];
+  float least, most, sides = own->left + own->right, room = width - sides;
+  set_widths(&s->b, p, width, &least, &most);
+  float scale = room / read_most(1, most - sides + 1);
+  if (scale >= 1 || scale < SMALLER) scale = 1;
+  SetPiece piece = set_since(s, (ReadSpan){p, p + 1});
+  set_paragraph(&s->b, p, room / scale + sides, NULL, 0);
+  set_shrink(s, &piece, scale);
+  return own->left * (1 - scale);
+}
+
+void set_blocks(SetShare *s, ReadSpan paragraphs, float x, float width, float gap, SetIn in) {
   const ReadChapter *c = s->b.chapter;
-  for (int32_t p = s->paragraphs.from; p < s->paragraphs.to;) {
+  for (int32_t p = paragraphs.from; p < paragraphs.to; gap = -1) {
     if (s->stop && atomic_load_explicit(s->stop, memory_order_relaxed)) return;
     const ReadParagraph *own = &c->paragraphs[p];
     size_t line = s->b.lines.count;
     s->firsts[p] = (int32_t)line;
     if (own->aside && !s->b.asides) {
       p++;
-    } else if (own->cell >= 0) {
-      const ReadTable *t = &c->tables[c->cells[own->cell].table];
-      if (t->paragraphs.from != p || t->paragraphs.to > s->paragraphs.to) {
-        // Part of a table (a note begins or ends in it): as a block.
-        set_paragraph(&s->b, p, s->along, NULL);
-        set_stack(s, p, 0, own->before, line);
-        p++;
+      continue;
+    }
+    if (own->cell >= 0 && own->cell != in.cell) {
+      int32_t number = set_table_at(c, own->cell, in.cell);
+      const ReadTable *t = &c->tables[number];
+      if (t->paragraphs.from == p && t->paragraphs.to <= paragraphs.to) {
+        // One that begins with something at the side of its words: theirs is the room above.
+        int32_t first = p;
+        while (first + 1 < paragraphs.to && c->paragraphs[first].beside >= 0 && c->paragraphs[first].beside != in.beside) first = c->floats[c->paragraphs[first].beside].paragraphs.to;
+        set_table(s, number, x, width, gap >= 0 ? gap : first < paragraphs.to ? c->paragraphs[first].before : 0);
+        p = t->paragraphs.to;
         continue;
       }
-      set_table(s, c->cells[own->cell].table);
-      p = t->paragraphs.to;
-    } else if (own->beside >= 0 && c->floats[own->beside].paragraphs.from == p && c->floats[own->beside].paragraphs.to <= s->paragraphs.to) {
-      p = set_float(s, own->beside, s->paragraphs.to);
-    } else {
-      set_paragraph(&s->b, p, s->along, NULL);
-      set_stack(s, p, 0, own->before, line);
-      p++;
+      // Else it is part of one, a note that begins or ends in it: as a block.
+    } else if (own->beside >= 0 && own->beside != in.beside && c->floats[own->beside].paragraphs.from == p && c->floats[own->beside].paragraphs.to <= paragraphs.to) {
+      p = set_beside(s, p, paragraphs.to, x, width, gap, in);
+      continue;
     }
+    if (s->lefts) s->lefts[p] = 0;
+    if (s->scales) s->scales[p] = 1;
+    float moved = x;
+    if (own->pre && s->scales && !s->b.vertical) moved += set_by_hand(s, p, width);
+    else set_paragraph(&s->b, p, width, NULL, 0);
+    if (s->lefts) s->lefts[p] += moved;
+    set_stack(s, p, moved, gap >= 0 ? gap : own->before, line);
+    p++;
   }
 }
+
+static void set_share(SetShare *s) { set_blocks(s, s->paragraphs, 0, s->along, -1, (SetIn){-1, -1}); }
 
 static void one_share(void *context, size_t k) {
   SetShare *shares = context;
@@ -236,19 +153,28 @@ static bool parts(const ReadChapter *c, int32_t p) {
   return k == 0 || p > c->floats[k - 1].paragraphs.to + BESIDE;
 }
 
-ReadSpan set_round(const ReadChapter *c, int32_t at, int32_t units) {
-  if (!c->paragraph_count) return (ReadSpan){0, 0};
-  int32_t from = read_chapter_paragraph(c, at), to = from;
-  // Not in a table or beside a float, nor after a heading, which goes with it.
-  while (from > 0 && (!parts(c, from) || c->paragraphs[from].aside || c->paragraphs[from - 1].aside || c->paragraphs[from - 1].heading || c->paragraphs[from - 1].with_next)) from--;
-  while (to < c->paragraph_count && (c->paragraphs[to].span.from < at + units || !parts(c, to))) to++;
-  // Nor in a frame.
-  for (int32_t k = 0; k < c->box_count; k++) {
-    ReadSpan box = c->boxes[k].paragraphs;
-    if (box.from < from && box.to > from) from = box.from;
-    if (box.from < to && box.to > to) to = box.to;
+bool *set_cuts(const ReadChapter *c) {
+  if (c->length < LONG) return NULL;
+  bool *cuts = AZA_ARRAY(bool, c->paragraph_count + 1);
+  for (int32_t p = 1, begun = 0; p < c->paragraph_count; p++) {
+    const ReadParagraph *own = &c->paragraphs[p], *before = own - 1;
+    int32_t units = own->span.from - c->paragraphs[begun].span.from;
+    if (units < SECTION || (units < SECTION * 4 && !own->heading && !own->page_before)) continue;
+    if (before->heading || before->with_next || before->aside || own->aside || !parts(c, p) || (own->box >= 0 && c->boxes[own->box].paragraphs.from < p)) continue;
+    cuts[p] = true;
+    begun = p;
   }
-  return (ReadSpan){from, to};
+  return cuts;
+}
+
+ReadSpan set_section(const ReadChapter *c, int32_t at) {
+  bool *cuts = set_cuts(c);
+  int32_t from = c->paragraph_count ? read_chapter_paragraph(c, at) : 0, to = from + 1;
+  while (cuts && from > 0 && !cuts[from]) from--;
+  while (cuts && to < c->paragraph_count && !cuts[to]) to++;
+  ReadSpan all = cuts ? (ReadSpan){from, to} : (ReadSpan){0, c->paragraph_count};
+  free(cuts);
+  return all;
 }
 
 // ---- all of it
@@ -265,6 +191,7 @@ static void end_setting(void *snap) {
   free((void *)s->bands);
   aza_arena_free(&s->arena);
   free((void *)s->widths);
+  free((void *)s->lefts);
   aza_snap_drop(s->pieces);
   aza_snap_drop(s->chapter);
   aza_snap_drop(s->type);
@@ -278,7 +205,7 @@ const ReadSetting *set_part(ReadType *t, const ReadChapter *c, const ReadGeometr
   s->chapter = aza_snap_hold(c);
   s->geometry = *g;
   s->paragraphs = paragraphs;
-  s->geometry.vertical |= c->vertical;
+  s->geometry.vertical |= c->vertical && !(scroll && c->from_left);
   g = &s->geometry;
   s->scroll = scroll;
   float high = read_column_high(g);
@@ -304,8 +231,8 @@ const ReadSetting *set_part(ReadType *t, const ReadChapter *c, const ReadGeometr
     for (int32_t k = 0; k < c->box_count; k++) {
       const ReadFrame *f = &c->boxes[k];
       if (read_span_length(f->paragraphs) <= 0) continue;
-      above[f->paragraphs.from] += f->inside + (f->edges & 1 ? f->thick : 0);
-      below[f->paragraphs.to - 1] += f->inside + (f->edges & 4 ? f->thick : 0);
+      above[f->paragraphs.from] += f->over + f->thick[0];
+      below[f->paragraphs.to - 1] += f->under + f->thick[2];
     }
   }
   // On a page so small that they would leave no room for a line, they take less.
@@ -313,10 +240,12 @@ const ReadSetting *set_part(ReadType *t, const ReadChapter *c, const ReadGeometr
     above[k] = read_least(above[k], s->across / 4);
     below[k] = read_least(below[k], s->across / 4);
   }
-  bool scaled = c->table_count > 0;
+  bool scaled = c->table_count > 0, columned = scaled || c->float_count;
+  for (int32_t k = 0; k < c->paragraph_count && !scaled; k++) if (c->paragraphs[k].pre) scaled = columned = true;
   for (int32_t k = 0; k < c->float_count && !scaled; k++) scaled = c->paragraphs[c->floats[k].paragraphs.from].cap;
+  bool *cuts = scroll ? NULL : set_cuts(c);
   int32_t *firsts = AZA_ARRAY(int32_t, c->paragraph_count + 1);
-  float *scales = NULL, *widths = c->table_count || c->float_count ? AZA_ARRAY(float, c->paragraph_count) : NULL;
+  float *scales = NULL, *widths = columned ? AZA_ARRAY(float, c->paragraph_count) : NULL, *lefts = widths ? AZA_ARRAY(float, c->paragraph_count) : NULL;
   if (scaled) {
     scales = AZA_ARRAY(float, c->paragraph_count);
     for (int32_t k = 0; k < c->paragraph_count; k++) scales[k] = 1;
@@ -334,7 +263,7 @@ const ReadSetting *set_part(ReadType *t, const ReadChapter *c, const ReadGeometr
     }
     if (end <= begun) continue;
     shares[count++] = (SetShare){.b = {.type = t, .chapter = c, .pieces = pieces, .vertical = g->vertical, .high = s->high, .marked = marked, .annotated = c->ruby_count * 4 >= c->paragraph_count && c->ruby_count, .asides = only->note, .widths = widths, .base = paragraphs.from}, .paragraphs = {begun, end},
-                                 .along = s->along, .across = s->across, .scroll = scroll, .firsts = firsts, .scales = scales, .above = above, .below = below, .stop = stop};
+                                 .along = s->along, .across = s->across, .scroll = scroll, .firsts = firsts, .scales = scales, .lefts = lefts, .begun = -1, .cuts = cuts, .above = above, .below = below, .stop = stop};
     begun = end;
   }
   if (count == 1) set_share(&shares[0]);
@@ -389,9 +318,10 @@ const ReadSetting *set_part(ReadType *t, const ReadChapter *c, const ReadGeometr
   s->firsts = firsts;
   s->scales = scales;
   s->widths = widths;
+  s->lefts = lefts;
   band = (int32_t)band_count;
   bool stopped = stop && atomic_load_explicit(stop, memory_order_relaxed);
-  if (!stopped) set_pages(s, &bands, &band, &lines, &fits, cells, (int32_t)cell_count, above, only);
+  if (!stopped) set_pages(s, &bands, &band, &lines, &fits, cells, (int32_t)cell_count);
   s->made = aza_alloc_many((size_t)s->line_count / SET_TOGETHER + 1, sizeof *s->made);
   // A line by itself says where it is; only what holds several has to be kept.
   if (c->table_count || c->float_count) {
@@ -403,6 +333,7 @@ const ReadSetting *set_part(ReadType *t, const ReadChapter *c, const ReadGeometr
   free(cells);
   free(above);
   free(below);
+  free(cuts);
   if (stopped) {
     // Another edition took its place: nobody will look at this one.
     aza_snap_drop(s);

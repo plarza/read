@@ -494,6 +494,14 @@ static void squares(void) {
   s = shaped(t, "1.\ta \uFFFCb\u2028c \uFFFC", (ReadTextStyle){0}, false, (float[]){40, 7}, 30, &arena, &m);
   whole(s, 11);
   CHECK(s->carets[3] == 30 && fabsf(s->carets[6] - s->carets[5] - 40) < .001f && s->carets[8] == s->carets[7] && fabsf(s->width - s->carets[10] - 7) < .001f);
+  for (int32_t r = 0; r < s->run_count; r++) {
+    const ReadShapedRun *run = &s->runs[r];                     // what comes after a picture is drawn by itself
+    if (m.units.items[run->span.from] == 0xFFFC) CHECK(read_span_length(run->span) == 1 && run->count == 0);
+  }
+  drop(&m);
+  s = shaped(t, "\uFFFC The end", (ReadTextStyle){0}, false, (float[]){40}, 0, &arena, &m);
+  whole(s, 9);
+  CHECK(s->run_count == 2 && s->runs[1].count == 6);
   drop(&m);
   // Room between letters: after each, none before an accent, and no ligatures.
   s = shaped(t, "office cafe\u0301", (ReadTextStyle){.letters = 2}, false, NULL, 0, &arena, &m);

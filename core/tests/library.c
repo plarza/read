@@ -278,6 +278,61 @@ static void files_come_in_order_or_are_waited_for(void) {
   fake_node_free(node);
 }
 
+// A page turned sends nothing by itself, nor does opening what's there: it goes with the next thing that's done, or as Read is left.
+static void a_place_waits_for_company(void) {
+  FakeNode *node = fake_node_new((uint64_t)aza_now_ms(), 1 << 20);
+  FakeClient *a = fake_client_new(node, 1);
+  ReadLibrary *l = test_library("quiet", NULL, NULL, NULL);
+  int one = 1;
+  CHECK(aza_sync_write(l->sync, put_book, &one, NULL));
+  UNTIL(count_of(l) == 1);
+#define IS_SYNCED(l) ({ const ReadShelves *s_ = read_library(l); bool is_ = s_->sync == READ_SYNCED; aza_snap_drop(s_); is_; })
+  library_follow(l, "ab", fake_log(a));
+  UNTIL(IS_SYNCED(l));
+  CHECK(read_library_flush(l, 60000));
+  uint64_t sent = fake_traffic(a).sent;
+  for (int i = 0; i < 4; i++) read_keep_place(l, hash_of(1), aza_str(hash_of(i)), 0.1 * i, AZA_NONE, false), aza_sleep(NULL, 256);
+  CHECK_INT(fake_traffic(a).sent, sent);
+  CHECK(read_library_flush(l, 60000));
+  CHECK(fake_traffic(a).sent > sent);
+  read_library_close(l);
+  sent = fake_traffic(a).sent;
+  l = test_library("quiet", NULL, NULL, NULL);
+  library_follow(l, "ab", fake_log(a));
+  CHECK(read_library_flush(l, 60000));
+  CHECK_INT(fake_traffic(a).sent, sent);
+  read_library_close(l);
+  free(a);
+  fake_node_free(node);
+}
+
+static bool put_on_the_shelf(AzaTx *tx, void *context) {
+  AzaBuf id = {0};
+  aza_add_format(&id, "shelf/%s", (const char *)context);
+  const AzaSet fields[] = {{"shelf", aza_value_str(AZA_STR("shelf"))}, {"book", aza_value_str(aza_str(context))}};
+  aza_insert(tx, "shelved", aza_all(&id), fields, 2);
+  aza_free(&id);
+  return aza_db_good(aza_tx_db(tx));
+}
+static bool put_shelf(AzaTx *tx, void *context) {
+  (void)context;
+  const AzaSet fields[] = {{"name", aza_value_str(AZA_STR("Comes last"))}, {"made", aza_value_int(5)}};
+  aza_insert(tx, "shelves", AZA_STR("shelf"), fields, 2);
+  return aza_db_good(aza_tx_db(tx));
+}
+static void a_shelf_may_come_after_its_books(void) {
+  ReadLibrary *l = test_library("order", NULL, NULL, NULL);
+  int one = 1;
+  char *id = aza_text(aza_str(hash_of(1)));
+  CHECK(aza_sync_write(l->sync, put_on_the_shelf, id, NULL));
+  CHECK(aza_sync_write(l->sync, put_book, &one, NULL));
+  UNTIL(count_of(l) == 1);
+  CHECK(aza_sync_write(l->sync, put_shelf, NULL, NULL));
+  UNTIL(SAYS(l, id, "on Comes last"));
+  read_library_close(l);
+  free(id);
+}
+
 // ---- anything at all
 
 static uint64_t dice = 88172645463325252;
@@ -414,6 +469,45 @@ static void a_full_disk_is_said_and_loses_nothing(void) {
   read_library_close(l);
 }
 
+// The library's thread stands still in `changed` for as long as `stands` is up, so that what's done meanwhile is written in one go.
+static _Atomic bool stands, is_standing;
+static void stand_still(void *context) {
+  (void)context;
+  while (stands) is_standing = true, aza_sleep(NULL, 1);
+}
+static void what_can_t_be_written_takes_nothing_else_with_it(void) {
+  ReadLibrary *l = test_library("mixed", stand_still, NULL, NULL);
+  int one = 1;
+  CHECK(aza_sync_write(l->sync, put_book, &one, NULL));
+  UNTIL(count_of(l) == 1);
+  AzaBuf long_ = {0};
+  memset(aza_add_space(&long_, (1 << 20) + 1), 'x', (1 << 20) + 1);   // more than the account takes of one thing
+  stands = true;
+  read_set_author(l, hash_of(1), "Somebody");
+  UNTIL(is_standing);
+  read_highlight(l, hash_of(1), AZA_STR("a"), aza_all(&long_), 0.25, READ_BLUE);
+  read_highlight(l, hash_of(1), AZA_STR("b"), AZA_STR("a few words"), 0.5, READ_BLUE);
+  struct rlimit had, none;
+  getrlimit(RLIMIT_FSIZE, &had);
+  none = had;
+  none.rlim_cur = 1;
+  signal(SIGXFSZ, SIG_IGN);
+  setrlimit(RLIMIT_FSIZE, &none);
+  stands = false;
+  UNTIL(PROBLEM(l));
+  aza_sleep(NULL, 64);
+  CHECK(SAYS(l, hash_of(1), "a few words"));
+  setrlimit(RLIMIT_FSIZE, &had);
+  read_library_woke(l);
+  CHECK(read_library_flush(l, 60000));
+  UNTIL(!SAYS(l, hash_of(1), "xxx") && SAYS(l, hash_of(1), "a few words"));
+  read_library_close(l);
+  l = test_library("mixed", NULL, NULL, NULL);
+  CHECK(SAYS(l, hash_of(1), "|Somebody|") && SAYS(l, hash_of(1), "a few words") && !SAYS(l, hash_of(1), "xxx"));
+  read_library_close(l);
+  aza_free(&long_);
+}
+
 static void a_folder_that_can_t_be_written_is_said(void) {
   aza_make_folders(test_path("shut"), NULL);
   chmod(test_path("shut"), 0500);
@@ -458,9 +552,12 @@ int main(int count, char **words) {
   RUN(a_book_is_added_once_and_comes_back_with_its_marks);
   RUN(another_device_reads_on);
   RUN(files_come_in_order_or_are_waited_for);
+  RUN(a_place_waits_for_company);
+  RUN(a_shelf_may_come_after_its_books);
   RUN(two_devices_end_alike_whatever_they_do);
   RUN(a_kill_loses_nothing);
   RUN(a_full_disk_is_said_and_loses_nothing);
+  RUN(what_can_t_be_written_takes_nothing_else_with_it);
   RUN(a_folder_that_can_t_be_written_is_said);
   RUN(it_rests_and_wakes);
   aza_remove_tree(test_folder);

@@ -256,14 +256,15 @@ bool read_zip_file(const ReadZip *zip, AzaStr path, size_t most, AzaBuf *out, Az
   if (p->locked) return aza_fail(error, AZA_REFUSED, "%.*s is encrypted.", AZA_ARG(e->path));
   uint64_t start = p->header + 30 + two(zip, p->header + 26) + two(zip, p->header + 28);
   bool whole = four(zip, p->header) == LOCAL && within(zip, start, e->packed);
-  if (whole) {
-    AzaStr packed = aza_bytes(zip->at + start, (size_t)e->packed);
+  // Of one the file's end cuts through, what is there.
+  if (four(zip, p->header) == LOCAL && start < zip->length) {
+    AzaStr packed = aza_bytes(zip->at + start, whole ? (size_t)e->packed : (size_t)(zip->length - start));
     uint64_t size = p->loose ? LARGEST : e->size;
     if (p->method == STORED) {
       aza_add(out, aza_upto(packed, most));
     } else if (p->method == DEFLATED && (size <= LARGEST || most <= LARGEST)) {
       size_t had = out->length;
-      whole = read_inflate(packed, size < most ? (size_t)size : most, out) || (p->loose && zip->salvaged && out->length > had);
+      whole = (read_inflate(packed, size < most ? (size_t)size : most, out) && whole) || (p->loose && zip->salvaged && out->length > had);
     } else {
       whole = false;
     }

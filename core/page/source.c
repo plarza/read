@@ -158,15 +158,7 @@ static ReadSheet *sheet(ReadSource *s, const ReadMarkup *m, AzaStr folder) {
   os_unfair_lock_unlock(&s->lock);
   if (!all) {
     all = read_sheet_new(s->book->names);
-    for (size_t k = 0; k < linked.count; k++) {
-      AzaBuf bytes = {0}, css = {0};
-      if (read_epub_file(s->book, linked.items[k], SIZE_MAX, &bytes)) {
-        read_utf8(&css, aza_all(&bytes));
-        read_sheet_add(all, aza_all(&css), read_folder(linked.items[k]));
-      }
-      aza_free(&bytes);
-      aza_free(&css);
-    }
+    for (size_t k = 0; k < linked.count; k++) read_epub_sheet(s->book, linked.items[k], all);
     os_unfair_lock_lock(&s->lock);
     bool there = false;
     for (size_t k = 0; k < s->sheets.count; k++) there |= aza_same(aza_str(s->sheets.items[k].path), aza_all(&names));
@@ -184,6 +176,8 @@ static ReadSheet *sheet(ReadSource *s, const ReadMarkup *m, AzaStr folder) {
     }
     AzaBuf css = {0};
     for (int32_t k = n + 1, end = read_inside_end(m, n); k < end; k++) if (!read_is_element(m, k)) read_add_utf16(&css, m->units + m->nodes[k].start, (size_t)m->nodes[k].count);
+    const AzaStr *imports;
+    for (int32_t k = 0, count = css_imports(&arena, aza_all(&css), folder, &imports); k < count; k++) read_epub_sheet(s->book, imports[k], all);
     read_sheet_add(all, aza_all(&css), folder);
     aza_free(&css);
   }

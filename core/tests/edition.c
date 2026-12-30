@@ -45,7 +45,7 @@ static void *ask(void *context) {
   return NULL;
 }
 
-// A chapter too long for a frame: the pages round a place are there first, and in the whole of it they are the same ones, line for line.
+// A chapter too long for a frame: the section round a place is there first, and in the whole of it they are the same ones, line for line.
 static void round_a_place(ReadGeometry g, bool tables) {
   AzaBuf t = {0};
   for (size_t k = 0; t.length < 640000; k++) {
@@ -97,6 +97,18 @@ static void round_a_place(ReadGeometry g, bool tables) {
   same = read_edition_at(e, 0, 5);
   CHECK(same == all);
   aza_snap_drop(same);
+  // Opened somewhere else, or all of it at once, its pages are the same ones: these are of no place.
+  const ReadEdition *anew = read_edition(source, &look, &g, false, NULL);
+  const ReadSetting *there = read_edition_at(anew, 0, 9999), *near = read_edition_part(anew, 0);
+  const ReadPage *w;
+  int32_t others = read_setting_pages(there, &w);
+  for (int32_t k = 0; k < others; k++) CHECK(!memcmp(&w[k].span, &b[k].span, sizeof w->span));
+  others = read_setting_pages(near, &w);
+  CHECK_INT(others, m);
+  for (int32_t k = 0; k < others && k < m; k++) CHECK(!memcmp(&w[k].span, &b[k].span, sizeof w->span));
+  aza_snap_drop(near);
+  aza_snap_drop(there);
+  aza_snap_drop(anew);
   aza_snap_drop(all);
   aza_snap_drop(some);
   aza_snap_drop(e);

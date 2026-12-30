@@ -4,110 +4,80 @@ min_version = "2026.11.0"
 
 [tools]
 xcodegen = "2.49.0"
+zig = "0.17.1"                    # for the Kindle
 
 [env]
 ASC_KEY_ID = "JH8H9T3AN9"
 ASC_ISSUER_ID = "570b1823-77bf-407c-b0a6-8b4c726f5741"
 
-[tasks.libraries]
-description = "Our Rust libraries, one Swift package in Libraries/Apple: iPhone, simulator and Mac"
-dir = "Libraries"
-sources = ["deps.lock", "Cargo.lock", "data/src/**/*", "core/src/**/*"]
-outputs = ["Apple/protocol/Package.swift"]
-run = ["./deps.sh", "cargo xtask apple"]
-
 [tasks.project]
-description = "Read.xcodeproj from project.yml"
+description = "Read.xcodeproj from project.yml, and protocol and ui in .deps/"
 # --use-cache skips it when neither the spec nor the files it lists changed.
-run = "xcodegen generate --use-cache --quiet"
-
-[tasks.fixtures]
-description = "The three books the UI tests read, in tests/fixtures"
-sources = ["tests/make-fixtures.py"]
-outputs = { auto = true }
-run = "python3 tests/make-fixtures.py >/dev/null"
-
-[tasks."build:tests"]
-description = "The iPhone app and its test bundles for the simulator, into build/"
-depends = ["project"]
-# Built only when something they're made from changed.
-sources = ["project.yml", "Shared/**/*", "iOS/**/*", "Core/Sources/ReadCore/**/*", "Libraries/Apple/protocol/Package.swift", "tests/UI/**/*"]
-outputs = ["build/Build/Products/Debug-iphonesimulator/ReadUITests-Runner.app/Info.plist"]
-run = "xcodebuild -project Read.xcodeproj -scheme Read-iOS -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 -skipMacroValidation -quiet build-for-testing"
+run = ["./deps.sh", "xcodegen generate --use-cache --quiet"]
 
 [tasks.test]
-description = "UI tests end to end on the shared simulator, or the ones named: mise run test testSearchInsideABookListsEveryMatchAndGoesToOne"
-depends = ["test:core", "build:tests", "fixtures"]
-usage = 'arg "[test]..." var=#true help="UI tests to run, by name"'
-run = 'scripts/ui-tests.sh ${usage_test:-}'
+description = "All of it: the core and the interface under the sanitizers, and the app in the simulator"
+depends = ["test:core", "test:ui"]
+run = "scripts/app.sh"
 
 [tasks."test:core"]
-description = "The engine that sets a page, on the Mac"
-dir = "Core"
-run = "swift test"
+description = "The core on this Mac, plain and under the sanitizers, and the Kindle's sync on a pretend node"
+depends = ["deps"]
+run = [
+  "make -s -C core -j4 test", "make -s -C core -j4 test SAN=address,undefined", "make -s -C core -j4 test SAN=thread",
+  "make -s -C kindle/helper -j4 test SAN=address,undefined",
+]
 
-[tasks."test:data"]
-description = "The library's data and the Kindle's sync, on a pretend node"
-run = ["cd Libraries && cargo test -p read-data", "cd kindle/helper && cargo test"]
+[tasks."test:ui"]
+description = "The interface without a window: what went wrong once, 2,048 random things, and what every app promises"
+depends = ["deps"]
+run = ["tests/ui/run.sh check", "tests/ui/run.sh play 2048", "tests/ui/run.sh robot"]
+
+[tasks."test:app"]
+description = "Only the app in the simulator; or a script: mise run test:app 'open The Lantern Road; until Library'"
+usage = 'arg "[script]" help="What to do, as in tests/app.txt"'
+run = 'scripts/app.sh ${usage_script:+"$usage_script"}'
+
+[tasks.deps]
+description = "protocol and ui in .deps/, as deps.lock says"
+run = "./deps.sh"
+
+[tasks.bench]
+description = "What a frame costs, on 256 invented books"
+depends = ["deps"]
+run = "tests/ui/run.sh bench"
+
+[tasks.pictures]
+description = "Every screen, light and dark, on a phone, an iPad and in a window, into build/pictures"
+depends = ["deps"]
+run = "tests/ui/run.sh shots build/pictures"
+
+[tasks.docs]
+description = "The README's pictures: the icon, from the app's, and Read in a window and on two phones"
+depends = ["deps"]
+run = ["scripts/icons.sh", "scripts/showcase.sh"]
 
 [tasks."install:mac"]
 description = "A Release build of the Mac app, in /Applications"
 depends = ["project"]
 run = [
-  "xcodebuild -project Read.xcodeproj -scheme Read-macOS -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build -allowProvisioningUpdates -quiet build",
-  "rm -rf /Applications/Read.app && ditto build/Build/Products/Release/Read.app /Applications/Read.app",
+  "xcodebuild -project Read.xcodeproj -scheme Read-macOS -configuration Release -destination 'generic/platform=macOS' -derivedDataPath build/app -allowProvisioningUpdates -quiet build",
+  "rm -rf /Applications/Read.app && ditto build/app/Build/Products/Release/Read.app /Applications/Read.app",
 ]
 
 [tasks."install:phone"]
 description = "A Release build of the iPhone app, installed on the iPhone and opened"
 depends = ["project"]
-run = '"${UI:-$HOME/aza/ui}/scripts/phone.sh" Read.xcodeproj Read-iOS -skipMacroValidation'
+run = '"${UI:-$HOME/aza/ui}/scripts/phone.sh" Read.xcodeproj Read-iOS'
 
 [tasks.deploy]
 description = "The Mac app in /Applications, and the iPhone's on the iPhone"
 depends = ["install:mac", "install:phone"]
 
-[tasks.import-readest]
-description = "Copies this Mac's Readest library into Read's; safe to run again. Extra args go to read-import (--cloud <json>, --fixes <json>, --replace <hash>=<file>, --dry-run)"
-depends = ["project"]
-shell = "bash -euo pipefail -c"
-run = '''
-xcodebuild -project Read.xcodeproj -scheme read-import -configuration Release -derivedDataPath build -quiet build
-exec build/Build/Products/Release/read-import "$HOME/Library/Application Support/com.bilingify.readest/Readest"
-'''
-
-[tasks.pictures]
-description = "Every screen, light and dark, on the simulator, into build/pictures"
-depends = ["build:tests", "fixtures"]
-shell = "bash -euo pipefail -c"
-run = '''
-mkdir -p build/pictures
-for dark in 0 1; do
-  TEST_RUNNER_READ_PICTURES=$PWD/build/pictures TEST_RUNNER_READ_BOOKS=$PWD/tests/fixtures TEST_RUNNER_READ_DARK=$dark \\
-    ~/aza/rebuild/sim.sh read xcodebuild test-without-building -xctestrun $(ls build/Build/Products/Read-iOS_*.xctestrun) -destination "id=%UDID%" \\
-    -parallel-testing-enabled NO -collect-test-diagnostics never -quiet -only-testing:ReadUITests/Pictures
-done
-'''
-
-[tasks.compare]
-description = "The engine of the Read before this one against this one, turn about on invented books: times, then that every place still opens at its words"
-dir = "Core"
-shell = "bash -euo pipefail -c"
-run = '''
-./before.sh
-[[ -d ../.build/books ]] || python3 ../bench/books.py ../.build/books
-swift build -c release -Xswiftc -enable-testing --product compare
-.build/release/compare time ../.build/books novel,css,german,pictures
-.build/release/compare same ../.build/books novel,css,mixed,broken,japanese,arabic
-'''
-
 [tasks."kindle:build"]
 description = "readsync for the Kindle (ARMv7, soft float, static), into the KOReader plugin"
-dir = "kindle/helper"
-run = '''
-cargo zigbuild --release --target armv7-unknown-linux-musleabi
-cp target/armv7-unknown-linux-musleabi/release/readsync ../plugin/azaread.koplugin/readsync
-'''
+depends = ["deps"]
+run = "make -s -C kindle/helper -j4 kindle"
 
 [tasks."kindle:install"]
 description = "The KOReader plugin onto the Kindle: over USB when it's mounted, else over SSH to $KINDLE (KOReader's SSH server)"
@@ -123,23 +93,6 @@ fi
 '''
 
 [tasks."kindle:check"]
-description = "XPointer <-> CFI against crengine itself, on every 7th word of this Mac's Read library (Docker, about 5 minutes)"
-dir = "kindle"
-shell = "bash -euo pipefail -c"
-run = '''
-work=${TMPDIR:-/tmp}/read-kindle-check
-lib="$HOME/Library/Application Support/network.aza.read/library/files"
-mkdir -p "$work/words"
-if [[ ! -x $work/ko/lib/koreader/luajit ]]; then
-  mkdir -p "$work/ko"
-  curl -sL https://github.com/koreader/koreader/releases/download/v2026.07.1/koreader-linux-arm64-v2026.07.1.tar.xz | tar xJ -C "$work/ko"
-fi
-(cd helper && cargo build --release)
-for f in "$lib"/*; do
-  id=$(basename "$f")
-  [[ $(head -c 2 "$f") == PK ]] || continue
-  [[ -s $work/words/$id.tsv ]] || docker run --rm --platform linux/arm64 -v "$work/ko/lib/koreader:/ko" -v "$PWD/tools:/t" -v "$lib:/books:ro" -w /ko debian:trixie-slim \
-    ./luajit /t/crengine-words.lua "/books/$id" 400000 2>/dev/null | awk 'NR%7==1' > "$work/words/$id.tsv"
-  echo "$id $(helper/target/release/readsync check "$f" "$work/words/$id.tsv" | tail -1)"
-done
-'''
+description = "XPointer <-> CFI against crengine itself, on invented books (Docker)"
+depends = ["deps"]
+run = "kindle/tools/check.sh"

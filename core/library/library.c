@@ -144,8 +144,11 @@ static bool may_go_later(const AzaError *e) {
   }
 }
 
-static bool write_some(ReadLibrary *l, Done *first, Done *end, bool quietly, AzaError *error) {
+// Places alone start no round with the account: they go with whatever is sent next.
+static bool write_some(ReadLibrary *l, Done *first, Done *end, AzaError *error) {
   Batch batch = {first, end, l->device};
+  bool quietly = true;
+  for (const Done *d = first; d != end; d = d->next) quietly &= d->kind == DO_PLACE || d->kind == DO_TELL;
   return (quietly ? aza_sync_write_quietly : aza_sync_write)(l->sync, write_batch, &batch, error);
 }
 
@@ -157,43 +160,56 @@ static void say_unsaved(ReadLibrary *l, const AzaError *error) {
   unlock(l);
 }
 
+// It stays first in the queue, and everything done here goes on being shown.
+static void put_back(ReadLibrary *l, Done *all) {
+  lock(l);
+  Done **end = &all;
+  while (*end) end = &(*end)->next;
+  *end = l->queue;
+  if (!l->queue) l->queue_end = end;
+  l->queue = all;
+  unlock(l);
+}
+
 // All that was done since the last time, or what of it can be. Answers it, for whoever waits to hear; NULL: nothing was.
 static Done *write_queue(ReadLibrary *l, bool *unsure) {
   lock(l);
   Done *all = l->queue;
   l->queue = NULL;
   l->queue_end = &l->queue;
-  bool stuck = l->stuck;
+  bool was_stuck = l->stuck;
   unlock(l);
   if (!all) return NULL;
-  bool quietly = true;
-  uint64_t count = 0;
-  for (Done *d = all; d; d = d->next) quietly &= d->kind == DO_PLACE || d->kind == DO_TELL, count++;
   AzaError error = {0};
-  if (write_some(l, all, NULL, quietly, &error)) {
-    if (stuck || l->problem[0]) say_unsaved(l, NULL);
-  } else if (may_go_later(&error)) {
-    // It stays first in the queue, and everything done here goes on being shown.
-    lock(l);
-    Done **end = &all;
-    while (*end) end = &(*end)->next;
-    *end = l->queue;
-    if (!l->queue) l->queue_end = end;
-    l->queue = all;
-    l->stuck = true;
-    unlock(l);
-    say_unsaved(l, &error);
-    return NULL;
-  } else {
+  Done **rest = &all;                                           // those that wait for the disk
+  if (write_some(l, all, NULL, &error)) {
+    rest = NULL;
+    if (was_stuck || l->problem[0]) say_unsaved(l, NULL);
+  } else if (!may_go_later(&error)) {
     // One of them can't be written at all: the others are.
     AzaError why = error;
-    for (Done *d = all; d; d = d->next) if (!write_some(l, d, d->next, false, &d->error)) why = d->error;
-    say_unsaved(l, &why);
+    while (*rest) {
+      Done *d = *rest;
+      error = (AzaError){0};
+      if (!write_some(l, d, d->next, &error)) {
+        why = error;
+        if (may_go_later(&error)) break;                        // the disk's fault from here on
+        d->error = error;
+      }
+      rest = &d->next;
+    }
+    error = why;
     *unsure = true;   // memory shows what isn't so
   }
+  bool stuck = rest && *rest;
+  if (stuck) put_back(l, *rest), *rest = NULL;
   lock(l);
-  l->stuck = false;
+  l->stuck = stuck;
   unlock(l);
+  if (rest) say_unsaved(l, &error);
+  uint64_t count = 0;
+  for (const Done *d = all; d; d = d->next) count++;
+  if (!count) return NULL;
   pthread_mutex_lock(&l->waiting);
   l->written += count;
   pthread_cond_broadcast(&l->waited);
@@ -226,6 +242,9 @@ static void take_in(ReadLibrary *l, const Found *f, Here here, Kept *k, bool fir
   ReadBook was = k->is;
   bool had = k->there;
   if (f->parts & PART_DETAILS) {
+    // A download may have ended since the folder was looked through.
+    here.here |= k->is.here && library_has(l, k->id);
+    here.cover |= k->is.cover_here && f->book.d.cover && library_has(l, f->book.d.cover);
     kept_details(m, k, f->book.d);
     kept_file(m, k, here.here, here.cover);
     kept_put(m, k, true, f->book.format, f->book.size, f->book.added);
@@ -366,15 +385,11 @@ static void tell_changed(ReadLibrary *l) {
 
 // What of a book is here may be other than its row says: a file added that was waited for changes no row.
 static void look_at_files(ReadLibrary *l, const char *id) {
-  const ReadShelves *s = read_library(l);
-  const ReadBook *b = read_book(s, id);
-  bool here = b && library_has(l, id), cover = b && b->cover && library_has(l, b->cover);
-  lock(l);
-  Kept *k = b ? kept_find(&l->memory, id) : NULL;
-  if (k && (k->is.cover == NULL) == (b->cover == NULL) && (!b->cover || !strcmp(k->is.cover, b->cover))) kept_file(&l->memory, k, here, cover);
+  lock(l);   // all the while: a download that ends now says so after it
+  Kept *k = kept_find(&l->memory, id);
+  if (k) kept_file(&l->memory, k, library_has(l, id), k->is.cover && library_has(l, k->is.cover));
   library_settle(l);
   unlock(l);
-  aza_snap_drop(s);
 }
 
 static void tell_done(ReadLibrary *l, Done *all) {

@@ -10,8 +10,7 @@ typedef struct { double cost; int32_t from, middle; } Way;       // the best way
 typedef struct {
   const SetBand *bands;
   int32_t count;
-  const int32_t *breaks;                                        // the next band after each that must begin a column, as the chapter counts them
-  int32_t base;                                                 // the first of these, as the chapter counts them
+  const int32_t *breaks;                                        // how far on the next band after each is that must begin a column
   const double *tops, *gaps;                                    // how far down each stands if nothing is broken; and the gaps up to it
   float across, line;                                           // line: how high an ordinary one is
 } Stack;
@@ -23,7 +22,7 @@ enum { BACK = 64, TRIES = 3 };                                  // how far back 
 // What bands [from, to) are high as a column, and how much their gaps may give.
 static float tall(const Stack *s, int32_t from, int32_t to, float *gives) {
   *gives = (float)(s->gaps[to] - s->gaps[from + 1]) * GIVE;
-  return (float)(s->tops[to] - s->tops[from]) - s->bands[from].gap + (from + s->base ? s->bands[from].again : 0);
+  return (float)(s->tops[to] - s->tops[from]) - s->bands[from].gap + (from ? s->bands[from].again : 0);
 }
 
 // What a column [from, to) costs that is so many lines short, and where its last line stands.
@@ -31,7 +30,7 @@ static float costs(const Stack *s, int32_t from, int32_t to, float *foot) {
   float gives, high = tall(s, from, to, &gives), left = s->across - high;
   *foot = high;
   if (to == s->count) return to - from < 3 && from > 0 && s->bands[from].table < 0 ? 25 : 0;   // a chapter's last page isn't for two lines
-  if (s->bands[to].cost == SET_BREAK) return 0;
+  if (set_ends(s->bands[to].cost)) return 0;
   float lines = left <= gives ? 0 : left / s->line;
   if (left > 0 && left <= gives) *foot = s->across;
   return lines * lines * 10 + s->bands[to].cost;
@@ -39,7 +38,7 @@ static float costs(const Stack *s, int32_t from, int32_t to, float *foot) {
 
 // The last band a column that begins at `from` has room for; at least one.
 static int32_t furthest(const Stack *s, int32_t from, int32_t *hint) {
-  int32_t to = *hint > from + 1 ? *hint : from + 1, end = s->breaks[from] - s->base;
+  int32_t to = *hint > from + 1 ? *hint : from + 1, end = from + s->breaks[from];
   float gives;
   if (end > s->count) end = s->count;
   if (to > end) to = end;
@@ -61,7 +60,7 @@ static void ends(const Stack *s, int32_t from, int32_t most, Ends *out) {
     out->to[k] = to;
     out->cost[k] = costs(s, from, to, &out->foot[k]);
     good += out->cost[k] < BAD;
-    if (to == s->count || s->bands[to].cost == SET_BREAK) break;
+    if (to == s->count || set_ends(s->bands[to].cost)) break;
   }
 }
 
@@ -90,7 +89,7 @@ static int32_t *columns(const Stack *s, int32_t each, int32_t *count) {
       if (a == first.count - 1) second = near;
       for (int32_t z = 0; z < then.count; z++) {
         // Side by side they should end level, but where a chapter or a part of it does.
-        bool open = then.to[z] == s->count || s->bands[then.to[z]].cost == SET_BREAK || s->bands[middle].cost == SET_BREAK;
+        bool open = then.to[z] == s->count || set_ends(s->bands[then.to[z]].cost) || set_ends(s->bands[middle].cost);
         float apart = open ? 0 : fabsf(first.foot[a] - then.foot[z]) / s->line;
         offer(&ways[then.to[z]], cost + (double)(then.cost[z] + apart * apart * 40), from, middle);
       }
@@ -110,39 +109,37 @@ static int32_t *columns(const Stack *s, int32_t each, int32_t *count) {
   return starts;
 }
 
-// The same, but with columns that are settled in the middle of it: the band that begins at each of `units`.
-static int32_t *round_these(const Stack *s, const ReadLine *lines, const int32_t *units, int32_t settled, int32_t each, int32_t *count) {
-  int32_t *bands = AZA_ARRAY(int32_t, settled);
-  bool there = true;
-  for (int32_t k = 0; k < settled && there; k++) {
-    int32_t at;
-    READ_PARTITION(at, s->count, i, lines[s->bands[i].line].start < units[k]);
-    there = at < s->count ? lines[s->bands[at].line].start == units[k] : k == settled - 1;
-    bands[k] = at;
+// Each section by itself, on every core: so its pages are the same whether the rest of the chapter is there or not.
+typedef struct { Stack stack; int32_t each, count; int32_t *starts; } Section;
+static void one_section(void *context, size_t k) {
+  Section *s = &((Section *)context)[k];
+  s->starts = columns(&s->stack, s->each, &s->count);
+}
+
+static int32_t *all_columns(const Stack *s, int32_t each, int32_t *count) {
+  AZA_LIST(Section) all = {0};
+  for (int32_t from = 0, to; from < s->count; from = to) {
+    for (to = from + 1; to < s->count && s->bands[to].cost != SET_SECTION;) to++;
+    Section own = {.stack = *s, .each = each};
+    own.stack.bands += from;
+    own.stack.tops += from;
+    own.stack.gaps += from;
+    own.stack.breaks += from;
+    own.stack.count = to - from;
+    AZA_PUSH(&all, own);
   }
-  if (!there) {
-    free(bands);
-    return columns(s, each, count);
+  if (all.count == 1) one_section(all.items, 0);
+  else dispatch_apply_f(all.count, DISPATCH_APPLY_AUTO, all.items, one_section);
+  *count = 0;
+  for (size_t k = 0; k < all.count; k++) *count += all.items[k].count;
+  int32_t *starts = AZA_ARRAY(int32_t, *count + 1), at = 0, base = 0;
+  for (size_t k = 0; k < all.count; k++) {
+    for (int32_t i = 0; i < all.items[k].count; i++) starts[at++] = base + all.items[k].starts[i];
+    base += all.items[k].stack.count;
+    free(all.items[k].starts);
   }
-  int32_t first = bands[0], last = bands[settled - 1], ahead = 0, behind = 0, *a = NULL, *z = NULL;
-  Stack before = *s, after = *s;
-  before.count = first;
-  after.bands += last;
-  after.tops += last;
-  after.gaps += last;
-  after.breaks += last;
-  after.base = last;
-  after.count = s->count - last;
-  if (first > 0) a = columns(&before, each, &ahead);
-  if (after.count > 0) z = columns(&after, each, &behind);
-  *count = ahead + settled - 1 + behind;
-  int32_t *starts = AZA_ARRAY(int32_t, *count + 1);
-  if (ahead) memcpy(starts, a, (size_t)ahead * sizeof *starts);
-  memcpy(starts + ahead, bands, (size_t)settled * sizeof *starts);
-  for (int32_t k = 0; k <= behind && z; k++) starts[ahead + settled - 1 + k] = z[k] + last;
-  free(a);
-  free(z);
-  free(bands);
+  starts[at] = s->count;
+  free(all.items);
   return starts;
 }
 
@@ -165,25 +162,45 @@ static int32_t column_of(const Columns *c, int32_t line) {
   return k ? k - 1 : 0;
 }
 
-// A frame's piece in every column it goes through, open where it goes on.
-static void frames(const ReadSetting *s, const Columns *cs, const float *above, const float *lefts, const float *widths, Plates *out) {
+// What the frames take that begin at a paragraph or end with it and stand straight in what frame `k` stands in, not in a table or a float there: `k` itself, and those in it.
+static float together(const ReadSetting *s, int32_t k, int32_t paragraph, bool above) {
   const ReadChapter *c = s->chapter;
-  float over = 0;                                               // what frames that begin at the same paragraph take, those round this one not
-  int32_t begun = -1;
+  const ReadFrame *f = &c->boxes[k];
+  float all = 0;
+  for (int32_t i = c->paragraphs[paragraph].box; i >= k; i--) {
+    const ReadFrame *in = &c->boxes[i];
+    if (in->cell != f->cell || in->beside != f->beside || in->paragraphs.to <= paragraph) continue;
+    if (above ? in->paragraphs.from != paragraph : in->paragraphs.to != paragraph + 1) break;
+    all += above ? in->over + in->thick[0] : in->under + in->thick[2];
+  }
+  return s->scroll ? all : read_least(all, s->across / 4);
+}
+
+// The colour the first words in there are written in, or 0.
+uint32_t set_written(const ReadChapter *c, ReadSpan paragraphs) {
+  for (int32_t p = paragraphs.from; p < paragraphs.to; p++) {
+    ReadSpan own = c->paragraphs[p].span;
+    if (read_span_length(own) > 1) return c->styles[c->styled[read_chapter_styled(c, own.from)].style].color;
+  }
+  return 0;
+}
+
+// A frame's piece in every column it goes through, open where it goes on.
+static void frames(const ReadSetting *s, const Columns *cs, const SetBand *bands, const SetCell *cells, int32_t cell_count, Plates *out) {
+  const ReadChapter *c = s->chapter;
   for (int32_t k = 0; k < c->box_count; k++) {
     const ReadFrame *f = &c->boxes[k];
     ReadSpan p = {f->paragraphs.from > s->paragraphs.from ? f->paragraphs.from : s->paragraphs.from, f->paragraphs.to < s->paragraphs.to ? f->paragraphs.to : s->paragraphs.to};
-    if (read_span_length(f->paragraphs) <= 0) continue;
-    if (begun != f->paragraphs.from) over = above[begun = f->paragraphs.from];
-    float mine = f->inside + (f->edges & 1 ? f->thick : 0), top_room = over, foot_room = f->inside + (f->edges & 4 ? f->thick : 0);
-    over -= mine;
-    if (p.to <= p.from || (!f->ground && !f->edges)) continue;
-    int32_t from = s->firsts[p.from], to = s->firsts[p.to];
+    if (read_span_length(f->paragraphs) <= 0 || p.to <= p.from || (!f->ground && !f->edges)) continue;
+    int32_t from = s->firsts[p.from], to = s->firsts[p.to], own = p.from;
     if (to <= from) continue;
-    // Frames inside it that end where it does have their room above its own.
-    for (int32_t i = k + 1; i < c->box_count && c->boxes[i].paragraphs.from < f->paragraphs.to; i++)
-      if (c->boxes[i].paragraphs.to == f->paragraphs.to) foot_room += c->boxes[i].inside + (c->boxes[i].edges & 4 ? c->boxes[i].thick : 0);
-    float scale = s->scales ? s->scales[p.from] : 1, at = lefts ? lefts[p.from] : 0, wide = widths && widths[p.from] > 0 ? widths[p.from] : s->along / scale;
+    // A paragraph that stands in what it stands in says where that is.
+    while (own < p.to && (c->paragraphs[own].cell != f->cell || c->paragraphs[own].beside != f->beside)) own++;
+    for (int32_t i = own + 1; own < p.to && i < p.to && c->paragraphs[own].pre && i < own + 8; i++) if (!c->paragraphs[i].pre && c->paragraphs[i].cell == f->cell && c->paragraphs[i].beside == f->beside) own = i;
+    bool found = own < p.to;
+    float scale = s->scales && found ? s->scales[own] : 1, at = s->lefts && found ? s->lefts[own] : 0, wide = s->widths && found && s->widths[own] > 0 ? s->widths[own] : s->along / scale;
+    int32_t cell;
+    READ_PARTITION(cell, cell_count, i, c->cells[cells[i].cell].paragraphs.from < p.from);
     for (int32_t column = column_of(cs, from), last = column_of(cs, to - 1); column <= last; column++) {
       int32_t a = from > cs->starts[column] ? from : cs->starts[column], z = to < cs->starts[column + 1] ? to : cs->starts[column + 1];
       if (z <= a) continue;
@@ -198,11 +215,22 @@ static void frames(const ReadSetting *s, const Columns *cs, const float *above, 
         top = s->lines[a].y;
         foot = s->lines[z - 1].y + s->lines[z - 1].height;
       }
-      if (a == from) top -= top_room * scale;
-      if (z == to) foot += foot_room * scale;
+      int32_t head = s->lines[a].paragraph, end = s->lines[z - 1].paragraph;
+      if (s->firsts[head] == a) top -= together(s, k, head, true) * scale;
+      if (s->firsts[end + 1] == z) foot += together(s, k, end, false) * scale;
+      // It goes round all of a table in it.
+      for (int32_t i = cell; i < cell_count && c->cells[cells[i].cell].paragraphs.from < p.to; i++) {
+        const SetBand *band = &bands[cells[i].band];
+        if (cells[i].cell == f->cell || band->line < cs->starts[column] || band->line >= cs->starts[column + 1]) continue;
+        top = read_least(top, band->gap + cells[i].y);
+        foot = read_most(foot, band->gap + cells[i].y + cells[i].h);
+      }
       uint8_t edges = f->edges & (uint8_t)~((a > from ? 1 : 0) | (z < to ? 4 : 0));
-      SetPlate plate = {at + f->left * scale, top, read_most(0, (wide - f->left - f->right) * scale), foot - top, f->ground, f->edge, edges, f->thick};
-      AZA_PUSH(out, ((Laid){plate, column, (int32_t)out->count}));
+      SetPlate plate = {.x = at + f->left * scale, .y = top, .w = read_most(0, (wide - f->left - f->right) * scale), .h = foot - top, .ground = f->ground, .edges = edges, .written = f->ground ? set_written(c, f->paragraphs) : 0};
+      memcpy(plate.edge, f->edge, sizeof plate.edge);
+      for (int32_t i = 0; i < 4; i++) plate.thick[i] = f->thick[i] * read_least(1, scale);
+      // What floats lies on what is beside it.
+      AZA_PUSH(out, ((Laid){plate, column, (int32_t)out->count + (f->beside >= 0 ? 1 << 24 : 0)}));
     }
   }
 }
@@ -215,19 +243,20 @@ static void cells_of(const ReadSetting *s, const Columns *cs, const SetBand *ban
     const SetBand *band = &bands[cells[k].band];
     if (band->line >= s->line_count) continue;                  // on the page that was left out
     int32_t column = column_of(cs, band->line);
-    // A line between two cells is one line: the right or lower one leaves it to the other, but at the head of a page.
+    // A line between two cells is one line: the later or lower one leaves it to the other, but at the head of a page.
     uint8_t edges = cell->edges;
     bool first = band->line == cs->starts[column];
-    if (edges == 15) edges &= (uint8_t)~((cell->column > 0 ? 8 : 0) | (cell->row > 0 && !(first && cells[k].y == 0 && band->again == 0) ? 1 : 0));
-    SetPlate plate = {cells[k].x - .5f, band->gap + cells[k].y - .5f, cells[k].w + 1, cells[k].h + 1, cell->ground, 0, edges, 1};
-    AZA_PUSH(out, ((Laid){plate, column, (int32_t)out->count}));
+    if (edges == 15) edges &= (uint8_t)~((cell->column > 0 ? (cells[k].back ? 2 : 8) : 0) | (cell->row > 0 && !(first && cells[k].y == 0 && band->again == 0) ? 1 : 0));
+    SetPlate plate = {.x = cells[k].x - .5f, .y = band->gap + cells[k].y - .5f, .w = cells[k].w + 1, .h = cells[k].h + 1, .ground = cell->ground, .edges = edges, .thick = {1, 1, 1, 1}, .written = cell->ground ? set_written(c, cell->paragraphs) : 0};
+    int32_t order = (int32_t)out->count + (c->tables[cell->table].beside >= 0 ? 1 << 24 : 0);
+    AZA_PUSH(out, ((Laid){plate, column, order}));
     if (!cell->head) continue;
     // And wherever the head stands again.
     for (int32_t h = 0; h < s->head_count; h++) {
       const SetHead *head = &s->heads[h];
       if (band->line < head->lines.from || band->line >= head->lines.to || head->column == column) continue;
       plate.y = band->gap + cells[k].y + head->down;
-      AZA_PUSH(out, ((Laid){plate, head->column, (int32_t)out->count}));
+      AZA_PUSH(out, ((Laid){plate, head->column, order}));
     }
   }
 }
@@ -249,7 +278,7 @@ static void fill(Filler *f) {
   for (int32_t column = f->from; column < f->to; column++) {
     int32_t from = f->starts[column], to = f->starts[column + 1];
     bool second = f->each == 2 && column % 2;
-    float gives, left = to <= from || to >= f->stack->count || f->stack->bands[to].cost == SET_BREAK ? 0 : s->across - tall(f->stack, from, to, &gives);
+    float gives, left = to <= from || to >= f->stack->count || set_ends(f->stack->bands[to].cost) ? 0 : s->across - tall(f->stack, from, to, &gives);
     // Two that are as short as one another are level already: both of them, or neither.
     bool level = second && beside > 0 && fabsf(beside - left) < 1, other = f->found.count > before;
     if (!second) before = f->found.count;
@@ -349,12 +378,13 @@ static void lengthen(ReadSetting *s, Stack *stack, SetBand **bands, ReadLine **l
   }
 }
 
-// How far down everything stands, one after the other.
+// How far down everything stands, one after the other: in parts of a point so small that nobody sees them, and that a sum of them is exact, wherever it begins.
+static double whole_parts(float x) { return rint((double)x * 1024) / 1024; }
 static void add_up(Stack *stack) {
   double *tops = aza_alloc_many((size_t)stack->count + 1, sizeof *tops), *gaps = aza_alloc_many((size_t)stack->count + 1, sizeof *gaps);
   for (int32_t k = 0; k < stack->count; k++) {
-    tops[k + 1] = tops[k] + (double)stack->bands[k].gap + (double)stack->bands[k].high;
-    gaps[k + 1] = gaps[k] + (double)stack->bands[k].gap;
+    tops[k + 1] = tops[k] + whole_parts(stack->bands[k].gap) + whole_parts(stack->bands[k].high);
+    gaps[k + 1] = gaps[k] + whole_parts(stack->bands[k].gap);
   }
   free((void *)stack->tops);
   free((void *)stack->gaps);
@@ -364,7 +394,7 @@ static void add_up(Stack *stack) {
 
 // ---- putting them in their places
 
-void set_pages(ReadSetting *s, SetBand **all_bands, int32_t *band_count, ReadLine **all_lines, SetFit **fits, const SetCell *cells, int32_t cell_count, const float *above, const SetOnly *only) {
+void set_pages(ReadSetting *s, SetBand **all_bands, int32_t *band_count, ReadLine **all_lines, SetFit **fits, const SetCell *cells, int32_t cell_count) {
   const ReadChapter *c = s->chapter;
   SetBand *bands = *all_bands;
   ReadLine *lines = *all_lines;
@@ -372,24 +402,24 @@ void set_pages(ReadSetting *s, SetBand **all_bands, int32_t *band_count, ReadLin
   int32_t each = s->scroll || s->geometry.columns < 1 ? 1 : s->geometry.columns > 2 ? 2 : s->geometry.columns, column_count = 1;
   int32_t *starts = NULL;
   int32_t *breaks = NULL;
-  Stack stack = {.bands = bands, .count = count, .across = s->across};
+  Stack stack = {.bands = bands, .count = count, .across = s->across, .line = 1};
   if (!s->scroll && count) {
     add_up(&stack);
     breaks = AZA_ARRAY(int32_t, count + 1);
-    breaks[count] = count;
-    for (int32_t k = count - 1; k >= 0; k--) breaks[k] = k + 1 < count && bands[k + 1].cost == SET_BREAK ? k + 1 : k + 1 < count ? breaks[k + 1] : count;
+    breaks[count] = 0;
+    for (int32_t k = count - 1; k >= 0; k--) breaks[k] = k + 1 == count || set_ends(bands[k + 1].cost) ? 1 : breaks[k + 1] + 1;
     stack.breaks = breaks;
-    // An ordinary line: the one in the middle of the first few.
+    // An ordinary line: that of the middle one of some of the chapter's paragraphs.
     float some[32];
     int32_t n = 0;
-    for (int32_t k = 0; k < count && n < 32; k += 1 + count / 32) {
-      float high = lines[bands[k].line < s->line_count ? bands[k].line : 0].height;
+    for (int32_t k = 0; k < c->paragraph_count && n < 32; k += 1 + c->paragraph_count / 32) {
+      float high = c->paragraphs[k].size * c->paragraphs[k].leading;
       int32_t i = n++;
       for (; i > 0 && some[i - 1] > high; i--) some[i] = some[i - 1];
       some[i] = high;
     }
     stack.line = read_most(1, some[n / 2]);
-    starts = only->start_count > 1 ? round_these(&stack, lines, only->starts, only->start_count, each, &column_count) : columns(&stack, each, &column_count);
+    starts = all_columns(&stack, each, &column_count);
     // With frames round them, or side by side, lines have more to them than their height.
     if (!c->table_count && !c->float_count && !c->box_count) {
       lengthen(s, &stack, all_bands, all_lines, fits, starts, column_count, each);
@@ -406,7 +436,7 @@ void set_pages(ReadSetting *s, SetBand **all_bands, int32_t *band_count, ReadLin
   for (int32_t column = 0; column < column_count; column++) {
     int32_t from = starts ? starts[column] : 0, to = starts ? starts[column + 1] : count;
     float more = 0;
-    if (starts && from < to && to < count && bands[to].cost != SET_BREAK) {
+    if (starts && from < to && to < count && !set_ends(bands[to].cost)) {
       float gives, left = s->across - tall(&stack, from, to, &gives);
       if (left > 0 && left <= gives) more = left / (gives / GIVE);
     }
@@ -428,23 +458,7 @@ void set_pages(ReadSetting *s, SetBand **all_bands, int32_t *band_count, ReadLin
       y += (double)bands[k].high;
     }
   }
-  // Of a part that would go on, the last page isn't settled: it ends where the part does, not where it is full. The others are what they'll be in the whole.
   int32_t end = s->paragraphs.from < s->paragraphs.to ? c->paragraphs[s->paragraphs.to - 1].span.to : 0;
-  if (only->part && starts) {
-    bool cut = s->paragraphs.to < c->paragraph_count, settled = !cut || column_count > each;
-    if (cut && settled) {
-      column_count -= each;
-      count = *band_count = starts[column_count];
-      end = lines[bands[count].line].start;
-      s->line_count = bands[count].line;
-      for (int32_t p = s->paragraphs.from; p <= c->paragraph_count; p++) if (s->firsts[p] > s->line_count) ((int32_t *)s->firsts)[p] = s->line_count;
-    }
-    int32_t *kept = AZA_PUTS(&s->arena, int32_t, column_count + 1);
-    for (int32_t k = 0; k < column_count; k++) kept[k] = starts[k] < count ? lines[bands[starts[k]].line].start : end;
-    kept[column_count] = end;
-    s->starts = kept;
-    s->start_count = settled ? column_count + 1 : 0;
-  }
   s->height = s->scroll ? (float)y : s->across;
   s->head_count = (int32_t)heads.count;
   if (heads.count) {
@@ -474,29 +488,8 @@ void set_pages(ReadSetting *s, SetBand **all_bands, int32_t *band_count, ReadLin
   Plates plates = {0};
   Columns cs = {begins, column_count};
   if (c->box_count || cell_count) {
-    float *lefts = NULL, *widths = NULL;
-    if (cell_count || c->float_count) {
-      lefts = AZA_ARRAY(float, c->paragraph_count + 1);
-      widths = AZA_ARRAY(float, c->paragraph_count + 1);
-      for (int32_t k = 0; k < c->float_count; k++) {
-        for (int32_t p = c->floats[k].paragraphs.from; p < c->floats[k].paragraphs.to; p++) {
-          widths[p] = s->widths[p];
-          lefts[p] = c->floats[k].right ? s->along - s->widths[p] : 0;
-        }
-      }
-      for (int32_t k = 0; k < cell_count; k++) {
-        ReadSpan in = c->cells[cells[k].cell].paragraphs;
-        for (int32_t p = in.from; p < in.to; p++) {
-          float scale = s->scales ? s->scales[p] : 1, pad = c->paragraphs[p].size * SET_PAD * scale;
-          lefts[p] = cells[k].x + pad;
-          widths[p] = (cells[k].w - pad * 2) / scale;
-        }
-      }
-    }
-    if (c->box_count) frames(s, &cs, above, lefts, widths, &plates);
+    if (c->box_count) frames(s, &cs, bands, cells, cell_count, &plates);
     cells_of(s, &cs, bands, cells, cell_count, &plates);
-    free(lefts);
-    free(widths);
   }
   if (plates.count) {
     qsort(plates.items, plates.count, sizeof *plates.items, below_it);

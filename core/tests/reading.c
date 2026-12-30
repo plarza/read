@@ -1,6 +1,7 @@
 // Reading, rule by rule: where the place is, what moves it, and what is said and marked there. Under it are the library in a folder of its own and books made up here.
 #include "reading_books.h"
 #include "reading/reader_inside.h"
+#include "library/library_inside.h"
 #include <unistd.h>
 
 static const Spec NOVEL = {
@@ -283,6 +284,8 @@ static void the_last_page_finishes(void) {
   r = open_at(id, 390, 700);
   CHECK(read_now(r).at_end);
   CHECK(!kept()->finished);                                     // opening isn't reaching it
+  read_rested(r);                                               // nor is closing it there
+  CHECK(!kept()->finished);
   finish();
 }
 
@@ -386,6 +389,50 @@ static void another_device_reads_on(void) {
   CHECK_INT(shows, shown);
   read_go_back(r);
   CHECK(fabs(read_now(r).progress - was) < 1e-12);
+  finish();
+}
+
+typedef struct { const char *book; ReadPlace place; } Theirs;
+static bool put_theirs(AzaTx *tx, void *context) {
+  const Theirs *t = context;
+  AzaBuf id = {0}, json = {0};
+  aza_add_format(&id, "%s/00000000000000ee", t->book);
+  read_place_json(&t->place, &json);
+  aza_insert(tx, "places", aza_all(&id), &(AzaSet){"place", aza_value_str(aza_all(&json))}, 1);
+  aza_free(&id), aza_free(&json);
+  return aza_db_good(aza_tx_db(tx));
+}
+static void theirs_is(const char *anchor, double progress) {     // another device's place, in the library but not told to the reader yet
+  int64_t after = kept()->read;
+  Theirs t = {read_open_id(r), {.anchor = aza_str(anchor), .at = after + 1000, .knew = after, .progress = progress}};
+  CHECK(read_library_flush(library, 60000) && aza_sync_write(library->sync, put_theirs, &t, NULL));
+  uint64_t until = aza_ticks_ms() + 60000;
+  while (strcmp(kept()->anchor, anchor) && aza_ticks_ms() < until) aza_sleep(NULL, 4);
+  CHECK_STR(aza_str(kept()->anchor), anchor);
+}
+
+static void only_who_reads_moves_the_place(void) {
+  begin(&NOVEL);
+  turn(1);
+  char theirs[256];
+  read_go_line(r, 4);
+  strlcpy(theirs, kept()->anchor, sizeof theirs);
+  read_go_line(r, 2);
+  // The book is closed, or Read left, in the moment another device's place has come: it stands.
+  theirs_is(theirs, 0.5);
+  read_rested(r);
+  CHECK_STR(aza_str(kept()->anchor), theirs);
+  read_followed(r);
+  CHECK_INT(read_now(r).part, 4);
+  // One that says no more than how far: followed there, and it's still theirs.
+  theirs_is("", 0.75);
+  int was = shows;
+  read_followed(r);
+  CHECK_INT(shows, was + 1);
+  read_rested(r);
+  CHECK_STR(aza_str(kept()->anchor), "");
+  turn(1);
+  CHECK(kept()->anchor[0]);
   finish();
 }
 
@@ -955,6 +1002,7 @@ int main(void) {
   RUN(the_way_back);
   RUN(the_slider);
   RUN(another_device_reads_on);
+  RUN(only_who_reads_moves_the_place);
   RUN(chapters_that_share_a_file);
   RUN(links);
   RUN(contents_and_stretches);

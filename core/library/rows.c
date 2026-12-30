@@ -158,6 +158,15 @@ static void read_everything(AzaDb *db, Look *look) {
 }
 
 typedef struct { const char *id; uint8_t parts; } Touched;
+typedef struct { Touched *items; int32_t count, room; } Those;
+static void touch(Look *look, Those *all, const char *id, uint8_t parts) { PUSH(&look->arena, all->items, all->count, all->room, ((Touched){id, parts})); }
+
+// That a book is on a shelf may have come before the shelf, and wasn't shown then.
+static void touch_shelved(AzaDb *db, Look *look, Those *all, int64_t shelf) {
+  AzaQuery *q = aza_query(db, "SELECT shelved.book FROM shelves JOIN shelved ON shelved.id > shelves.id || '/' AND shelved.id < shelves.id || '0' WHERE shelves.rowid = ?1", "i", shelf);
+  while (aza_next(q)) touch(look, all, col_some(look, q, 0), PART_ON);
+}
+
 static int by_book(const void *a, const void *b) { return strcmp(((const Touched *)a)->id, ((const Touched *)b)->id); }
 
 static void read_one(AzaDb *db, Look *look, Touched t) {
@@ -182,27 +191,28 @@ static bool read_touched(AzaDb *db, void *context) {
   Look *look = ask->look;
   static const char *const WHOSE[4] = {"SELECT id FROM books WHERE rowid = ?1", "SELECT substr(id, 1, instr(id, '/') - 1) FROM places WHERE rowid = ?1",
                                        "SELECT book FROM marks WHERE rowid = ?1", "SELECT book FROM shelved WHERE rowid = ?1"};
-  Touched *all = AZA_PUTS(&look->arena, Touched, ask->count * 2 + 1);
-  size_t count = 0;
+  Those those = {0};
   bool shelves = false;
   for (size_t i = 0; i < ask->count && !ask->everything; i++) {
     int t = 0;
     while (t < 5 && strcmp(ask->rows[i].table, row_tables[t])) t++;
     if (t >= SHELVES) {
       shelves = true;
+      touch_shelved(db, look, &those, ask->rows[i].row);
       continue;
     }
     // A number may have been another row's before.
     const char *was = row_book(ask->map, row_key(t, ask->rows[i].row)), *is = aza_one_str(db, &look->arena, WHOSE[t], "i", ask->rows[i].row).at;
     // A book that comes back comes with all that was ever said of it.
     uint8_t parts = t == BOOKS ? PART_ALL : PARTS[t].part;
-    if (was) all[count++] = (Touched){was, parts};
-    if (is && (!was || strcmp(is, was))) all[count++] = (Touched){is, parts};
+    if (was) touch(look, &those, was, parts);
+    if (is && (!was || strcmp(is, was))) touch(look, &those, is, parts);
   }
   if (!aza_db_good(db)) return false;
-  qsort(all, count, sizeof *all, by_book);
+  Touched *all = those.items;
+  if (those.count) qsort(all, (size_t)those.count, sizeof *all, by_book);
   size_t kept = 0;
-  for (size_t i = 0; i < count; i++) {
+  for (int32_t i = 0; i < those.count; i++) {
     if (kept && !strcmp(all[kept - 1].id, all[i].id)) all[kept - 1].parts |= all[i].parts;
     else all[kept++] = all[i];
   }

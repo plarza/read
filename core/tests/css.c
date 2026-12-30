@@ -27,9 +27,9 @@ static const char *const WORDS[] = {
       "CENTER", "JUSTIFY", "START", "END",
   "PRE", "PRE_LINE", "NOWRAP", "ROMAN", "UPPER_ROMAN", "ALPHA", "UPPER_ALPHA", "DECIMAL", "BULLET", "CIRCLE", "SQUARE", "RTL", "LTR", "XX_SMALL", "X_SMALL", "SMALL", "MEDIUM",
       "LARGE", "X_LARGE", "XX_LARGE",
-  "XXX_LARGE", "AUTO", "ALWAYS", "AVOID", "VERTICAL_RL", "VERTICAL_LR", "UPRIGHT", "SIDEWAYS", "ALL", "DOTS", "SESAME", "OVER", "UNDER", "TRANSPARENT", "JOINED",
+  "XXX_LARGE", "AUTO", "ALWAYS", "AVOID", "VERTICAL_RL", "VERTICAL_LR", "UPRIGHT", "SIDEWAYS", "ALL", "DOTS", "SESAME", "OVER", "UNDER", "TRANSPARENT", "JOINED", "FLEX", "AWAY", "ALL_SMALL_CAPS",
 };
-static_assert(sizeof WORDS / sizeof *WORDS == CSS_JOINED + 1);
+static_assert(sizeof WORDS / sizeof *WORDS == CSS_ALL_SMALL_CAPS + 1);
 
 // As these tests write it: `BOLD`, `1.5em`, `#ff102030`, `"text"`, `a, b`, or nothing.
 static const char *spelled(const ReadSheet *sheet, CssValue v) {
@@ -56,7 +56,7 @@ typedef struct { const char *said; CssProperty property; const char *is; } Case;
 static void values(void) {
   static const Case CASES[] = {
     {"display: none", CSS_DISPLAY, "NONE"}, {"display: table-header-group", CSS_DISPLAY, "TABLE_PART"}, {"DISPLAY : Inline-Block", CSS_DISPLAY, "INLINE_BLOCK"},
-    {"display: flex", CSS_DISPLAY, "BLOCK"}, {"display: ruby-text", CSS_DISPLAY, "RUBY_TEXT"}, {"display: inline flow-root", CSS_DISPLAY, "INLINE_BLOCK"},
+    {"display: flex", CSS_DISPLAY, "FLEX"}, {"display: ruby-text", CSS_DISPLAY, "RUBY_TEXT"}, {"display: inline flow-root", CSS_DISPLAY, "INLINE_BLOCK"},
     {"display: block; display: nonsense", CSS_DISPLAY, "BLOCK"}, {"visibility: collapse", CSS_VISIBILITY, "HIDDEN"}, {"font-size: 1.5em", CSS_SIZE, "1.5em"},
     {"font-size: 12pt", CSS_SIZE, "16px"}, {"font-size: 0", CSS_SIZE, ""}, {"font-size: -1em", CSS_SIZE, ""}, {"font-size: x-large", CSS_SIZE, "X_LARGE"},
     {"font-size: 1.25REM", CSS_SIZE, "1.25rem"}, {"font-size: 12", CSS_SIZE, ""}, {"font-size: 1e1px", CSS_SIZE, "10px"}, {"font-size: 120%", CSS_SIZE, "120%"},
@@ -92,10 +92,12 @@ static void values(void) {
     {"-webkit-text-combine: horizontal", CSS_COMBINE, "ALL"}, {"text-combine-upright: digits 2", CSS_COMBINE, "ALL"},
     {"-epub-text-emphasis-style: filled sesame", CSS_EMPHASIS, "SESAME"}, {"text-emphasis: open dot red", CSS_EMPHASIS, "DOTS"}, {"text-emphasis: none", CSS_EMPHASIS, "NONE"},
     {"text-emphasis-style: '﹅'", CSS_EMPHASIS, "SESAME"}, {"ruby-position: under", CSS_RUBY_POSITION, "UNDER"}, {"border: 1px solid #000", CSS_BORDER_LEFT, "1px"},
-    {"border: 1px solid #000", CSS_BORDER_COLOR, "#ff000000"}, {"border: solid", CSS_BORDER_TOP, "3px"}, {"border: 1px", CSS_BORDER_TOP, "0px"},
+    {"border: 1px solid #000", CSS_COLOR_LEFT, "#ff000000"}, {"border: 1px solid red; border-left: 6px solid blue", CSS_COLOR_LEFT, "#ff0000ff"},
+    {"border: 1px solid red; border-left: 6px solid blue", CSS_COLOR_TOP, "#ffff0000"}, {"border: solid windowtext 1.0pt", CSS_BORDER_TOP, "1.33333px"}, {"position: absolute", CSS_POSITION, "AWAY"},
+    {"font-variant: all-small-caps", CSS_VARIANT, "ALL_SMALL_CAPS"}, {"text-decoration: overline", CSS_DECORATION, "OVER"}, {"color: red !important; float: left !important; color: blue; float: right", CSS_FLOAT, "LEFT"}, {"border: solid", CSS_BORDER_TOP, "3px"}, {"border: 1px", CSS_BORDER_TOP, "0px"},
     {"border: none", CSS_BORDER_BOTTOM, "0px"}, {"border-style: solid; border-width: 1px 2px", CSS_BORDER_RIGHT, "2px"}, {"border-width: 2px", CSS_BORDER_TOP, "0px"},
     {"border-bottom: thick double red", CSS_BORDER_BOTTOM, "5px"}, {"border-bottom: thin dashed", CSS_BORDER_TOP, ""}, {"border: 2px solid; border-top: 0", CSS_BORDER_TOP, "0px"},
-    {"border-color: red blue", CSS_BORDER_COLOR, "#ffff0000"}, {"border-collapse: collapse", CSS_COLLAPSE, "JOINED"}, {"page-break-before: always", CSS_BREAK_BEFORE, "ALWAYS"},
+    {"border-color: red blue", CSS_COLOR_BOTTOM, "#ffff0000"}, {"border-color: red blue", CSS_COLOR_LEFT, "#ff0000ff"}, {"border-collapse: collapse", CSS_COLLAPSE, "JOINED"}, {"page-break-before: always", CSS_BREAK_BEFORE, "ALWAYS"},
     {"-webkit-page-break-after: right", CSS_BREAK_AFTER, "ALWAYS"}, {"break-inside: avoid-page", CSS_BREAK_INSIDE, "AVOID"}, {"break-before: column", CSS_BREAK_BEFORE, "AUTO"},
     {"-webkit-hyphens: none", CSS_HYPHENS, "NONE"}, {"hyphens: manual", CSS_HYPHENS, "NORMAL"}, {"font: italic small-caps 700 1.2em/1.5 'One', serif", CSS_FAMILY, "one, serif"},
     {"font: italic small-caps 700 1.2em/1.5 'One', serif", CSS_SIZE, "1.2em"}, {"font: italic small-caps 700 1.2em / 1.5 One", CSS_LEADING, "1.5"},

@@ -61,14 +61,23 @@ static void rules(Maker *m, int32_t style, int32_t font, float from, float to) {
   float ascent = own.ascent, descent = own.descent;
   if (m->s->geometry.vertical) ascent = descent = (ascent + descent) / 2;
   if (t->ground) AZA_PUSH(&m->rules, ((SetRule){{from, -ascent - t->shift, to - from, ascent + descent}, style, true}));
-  if (t->underline) AZA_PUSH(&m->rules, ((SetRule){{from, descent * .6f - .5f - t->shift, to - from, 1}, style, false}));
+  // Where lines run down, it is to the right of them, where a reader of Japanese looks for it.
+  if (t->underline) AZA_PUSH(&m->rules, ((SetRule){{from, (m->s->geometry.vertical ? -ascent - 1 : descent * .6f - .5f) - t->shift, to - from, 1}, style, false}));
   if (t->strike) AZA_PUSH(&m->rules, ((SetRule){{from, (m->s->geometry.vertical ? 0 : -ascent * .32f) - 1 - t->shift, to - from, 1}, style, false}));
 }
 
 // ---- a line of plain words
 
-// Whether a break after `at` units goes through a glyph several characters share, as in ffi.
-static bool through(const float *carets, int32_t length, float width, int32_t at) { return at > 0 && at < length && carets[at] == (at + 1 < length ? carets[at + 1] : width); }
+// Whether a break after `at` units goes through a glyph several characters share, as in ffi: none begins there.
+static bool through(ReadType *t, const ReadWord *w, int32_t length, int32_t at) {
+  if (at <= 0 || at >= length) return false;
+  const ReadGlyphRun *runs;
+  const ReadGlyph *glyphs;
+  int32_t count = read_word_runs(t, w, &runs, &glyphs);
+  float x = read_word_carets(t, w)[at];
+  for (int32_t r = 0; r < count; r++) for (int32_t i = runs[r].start; i < runs[r].start + runs[r].count; i++) if (fabsf(glyphs[i].x - x) < .25f) return false;
+  return true;
+}
 
 static bool words(Maker *m) {
   const ReadPieces *all = m->s->pieces;
@@ -90,8 +99,7 @@ static bool words(Maker *m) {
     if (piece->length && w->way != (back ? 1 : 0)) return false;
     int32_t a = start > piece->start ? start - piece->start : 0, z = line->end - piece->start < piece->length ? line->end - piece->start : piece->length;
     if (piece->length == 0 || (a == 0 && z == piece->length)) continue;
-    const float *carets = read_word_carets(t, w);
-    if (back || through(carets, piece->length, w->width, a) || through(carets, piece->length, w->width, z)) return false;
+    if (back || through(t, w, piece->length, a) || through(t, w, piece->length, z)) return false;
   }
   float each = m->fit->each, x = 0;
   // Counted from the side reading starts on; from the right it is turned round at the end.
@@ -139,7 +147,7 @@ static bool words(Maker *m) {
         use(m, &pen, runs[r].font, style);
         for (int32_t i = runs[r].start; i < runs[r].start + runs[r].count; i++) {
           ReadGlyph g = glyphs[i];
-          if (g.x < begins - .01f || (z < piece->length && g.x >= ends - .01f)) continue;
+          if ((a > 0 && g.x < begins - .01f) || (z < piece->length && g.x >= ends - .01f)) continue;   // a mark may reach out past a whole word's edge
           g.x += left;
           AZA_PUSH(&m->glyphs, g);
         }

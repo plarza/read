@@ -16,7 +16,7 @@ typedef struct {
   uint32_t parts, filter;                                       // the filter: how many times 64 bits, a power of two
   uint64_t text, units;                                         // its bytes, and UTF-16 units
 } Head;                                                         // then the parts, the filter and the text
-static const char MAGIC[8] = "Words02";
+static const char MAGIC[8] = "Words03";
 enum { PROBES = 4, MOST_TEXT = 1 << 30 };
 
 struct Words {

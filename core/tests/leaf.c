@@ -2,14 +2,15 @@
 #include "made_book.h"
 
 typedef struct { const void *font; uint16_t glyph; float x, y; uint32_t color; bool turned; } Seen;
-typedef struct { AZA_LIST(Seen) glyphs; AZA_LIST(ReadBox) boxes; AZA_LIST(ReadBox) pictures; } Sight;
+typedef struct { AZA_LIST(Seen) glyphs; AZA_LIST(ReadBox) boxes; AZA_LIST(ReadBox) pictures; AZA_LIST(uint32_t) colors; } Sight;
 
 static void see_glyphs(void *context, const void *font, const ReadGlyph *g, int32_t n, float x, float y, float stretch, bool turned, uint32_t color) {
   Sight *s = context;
   for (int32_t k = 0; k < n; k++) AZA_PUSH(&s->glyphs, ((Seen){font, g[k].glyph, turned ? x + g[k].y : x + g[k].x * stretch, turned ? y + g[k].x : y - g[k].y, color, turned}));
 }
 static void see_box(void *context, ReadBox r, float radius, uint32_t color, float alpha) {
-  (void)radius, (void)color, (void)alpha;
+  (void)radius, (void)alpha;
+  AZA_PUSH(&((Sight *)context)->colors, color);
   AZA_PUSH(&((Sight *)context)->boxes, r);
 }
 static void see_picture(void *context, const ReadPicture *p, ReadBox r, float dim) {
@@ -27,6 +28,7 @@ static void forget(Sight *s) {
   free(s->glyphs.items);
   free(s->boxes.items);
   free(s->pictures.items);
+  free(s->colors.items);
 }
 
 // The same page from its words and shaped whole: every glyph within a quarter of a point.
@@ -191,7 +193,56 @@ static void pictures(void) {
   aza_free(&t);
 }
 
+// White on red stays so, with whatever the words on it say themselves; and red under black ink, which nobody could read, is only a shade.
+static void dark_grounds(void) {
+  Made m = made_one("<div style=\"background: #a6192e; color: #fff\"><p>Light words</p></div><div style=\"background: #400010\"><p>Dark words</p></div>", NULL, NULL);
+  const ReadLeaf *l = read_setting_leaf(m.s, 0);
+  Sight s = look_at(l, NULL, 0);
+  CHECK(s.colors.count == 2 && s.colors.items[0] == 0xA6192E && s.colors.items[1] == paper.ink);
+  for (size_t k = 0; k < s.glyphs.count; k++) CHECK((s.glyphs.items[k].color & 0xFFFFFF) == (k < 10 ? 0xFFFFFF : paper.ink));
+  forget(&s);
+  aza_snap_drop(l);
+  made_end(&m);
+}
+
+// A sign that reaches out past its word, as the last vowel of an Arabic one may; and the words after a picture on its line.
+static void nothing_lost(void) {
+  Made m = made_one("<p dir=\"rtl\">مبكراً الرِّيحِ ماءِ</p>", NULL, "ar");
+  const ReadLeaf *l = read_setting_leaf(m.s, 0);
+  Sight s = look_at(l, NULL, 0);
+  const SetMade *made = set_made(m.s, 0);
+  int32_t all = 0;
+  for (int32_t k = 0; k < made->lines[0].ink_count; k++) all += made->lines[0].inks[k].count;
+  aza_snap_drop(made);
+  int32_t shaped = 0;
+  AzaArena arena = {0};
+  const ReadShaped *whole = read_shape(m.type, m.c, (ReadSpan){0, m.c->length - 1}, true, false, 0, 0, NULL, &arena);
+  for (int32_t k = 0; k < whole->run_count; k++) shaped += whole->runs[k].count;
+  CHECK_INT(all, shaped);
+  aza_arena_free(&arena);
+  forget(&s);
+  aza_snap_drop(l);
+  made_end(&m);
+  m = made_with((MadeBook){.bodies = {"<p>One <img src=\"p.svg\" alt=\"\"/> two three.</p>"}, .files = {{"p.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20\" height=\"20\"><rect width=\"20\" height=\"20\"/></svg>"}}}, NULL, made_phone(), false);
+  l = read_setting_leaf(m.s, 0);
+  s = look_at(l, NULL, 0);
+  CHECK(s.pictures.count == 1 && s.glyphs.count >= 12);
+  forget(&s);
+  aza_snap_drop(l);
+  made_end(&m);
+}
+
+// A sheet that a sheet asks for.
+static void imported(void) {
+  Made m = made_with((MadeBook){.bodies = {"<p>One</p>"}, .css = "@import url(\"more.css\");", .files = {{"more.css", "p { text-align: center }"}}}, NULL, made_phone(), false);
+  CHECK(m.c->paragraphs[0].align == READ_CENTER);
+  made_end(&m);
+}
+
 int main(void) {
+  dark_grounds();
+  nothing_lost();
+  imported();
   char *p = made_prose(5000);
   AzaBuf t = {0};
   aza_add_format(&t, "<p>%s</p>", p);

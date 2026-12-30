@@ -45,7 +45,7 @@ struct ReadSheet {
   ReadTable step_table, compound_table, test_table, bucket_table;
   int32_t anything;                                             // the first step any element may take
   uint64_t *asked; uint32_t asked_room;                         // a bit for each name some selector has as a class or an ID
-  bool languages;
+  bool languages, floats;                                       // floats: some rule makes something stand at the side
   AzaArena arena;
   // Any thread may add to these.
   pthread_mutex_t lock;
@@ -92,6 +92,7 @@ ReadSheet *read_sheet_copy(const ReadSheet *sheet) {
   s->asked = copied(from->asked, from->asked_room * sizeof *from->asked);
   s->asked_room = from->asked_room;
   s->languages = from->languages;
+  s->floats = from->floats;
   pthread_mutex_lock(&from->lock);
   for (int32_t k = 0; k < from->family_count; k += BLOCK) s->families[k / BLOCK] = memcpy(AZA_PUTS(&s->kept, struct Families, BLOCK), from->families[k / BLOCK],
       BLOCK * sizeof(struct Families));
@@ -669,6 +670,7 @@ static void add_block(ReadSheet *s, AzaStr block, int32_t from[LETTER + 1], int3
     if (all.items[k].property == CSS_DISPLAY) shown = all.items[k].value.word != CSS_NONE;
     if (all.items[k].property == CSS_FLOAT) floats = all.items[k].value.kind == CSS_WORD && all.items[k].value.word != CSS_NONE;
   }
+  s->floats |= floats;
   for (Pseudo p = ITSELF; p <= LETTER; p++) {
     from[p] = (int32_t)s->said.count;
     for (size_t k = 0; k < all.count && (p == ITSELF || own); k++) {
@@ -784,7 +786,7 @@ int32_t css_imports(AzaArena *arena, AzaStr css, AzaStr folder, const AzaStr **o
 // All that is said of an element, borders still in their two parts. The first of it is what is handed out.
 typedef struct {
   union { CssDeclared declared; CssValue is[CSS_ALL_COUNT]; };
-  uint64_t important;
+  uint64_t important[2];
   CssDeclared final;
 } Full;
 static_assert(CSS_ALL_COUNT <= 64);
@@ -843,6 +845,8 @@ CssMemory *css_memory_new(const ReadSheet *sheet, const ReadMarkup *m) {
   c->href = read_name(m->names, AZA_STR("href"));
   return c;
 }
+
+bool css_floats(const CssMemory *c) { return c->sheet->floats; }
 
 void css_memory_free(CssMemory *c) {
   if (!c) return;
@@ -1044,9 +1048,9 @@ static int32_t kind_of(CssMemory *c, int32_t n) {
 }
 
 static void take(Full *f, const CssSaid *said) {
-  uint64_t bit = 1ull << said->property;
-  if (!said->important && f->important & bit) return;
-  if (said->important) f->important |= bit;
+  uint64_t bit = 1ull << (said->property & 63), *important = &f->important[said->property >> 6];
+  if (!said->important && *important & bit) return;
+  if (said->important) *important |= bit;
   f->is[said->property] = said->value;
 }
 

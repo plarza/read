@@ -154,6 +154,23 @@ static void paths(void) {
   aza_arena_free(&arena);
 }
 
+// A chapter some of whose bytes are damaged reads as far as it goes.
+static void hurt(void) {
+  const char *books = getenv("BOOKS") ? getenv("BOOKS") : "../.build/books";
+  char from[1024];
+  snprintf(from, sizeof from, "%s/damaged-chapter.epub", books);
+  if (!aza_exists(from)) return;
+  AzaError error = {0};
+  const ReadEpub *b = read_epub(from, &error);
+  CHECK(b);
+  for (int32_t k = 0; b && k < b->part_count; k++) {
+    const ReadMarkup *m = read_epub_markup(b, k);
+    CHECK(m && m->length > 0);
+    aza_snap_drop(m);
+  }
+  aza_snap_drop(b);
+}
+
 // The files that describe a book, damaged anyhow; and a book with much of everything.
 static void survives_damage(void) {
   const char *opf = "<package unique-identifier=\"u\"><metadata><dc:title id=\"t\">T</dc:title><meta refines=\"#t\" property=\"title-type\">main</meta><dc:creator id=\"c\">C</dc:creator><dc:identifier id=\"u\">urn:uuid:12345678901234567890123456789012</dc:identifier><meta name=\"cover\" content=\"p\"/></metadata>"
@@ -199,6 +216,7 @@ int main(void) {
   RUN(details);
   RUN(sheets);
   RUN(paths);
+  RUN(hurt);
   RUN(survives_damage);
   RUN(as_before);
   return DONE();

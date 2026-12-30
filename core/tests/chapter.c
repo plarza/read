@@ -82,6 +82,12 @@ static const char *text_of(const ReadChapter *c) {
   return shown.at ? shown.at : "";
 }
 
+// Whether a cell is that one, or in a table in it.
+static bool within(const ReadChapter *c, int32_t cell, ReadSpan cells) {
+  while (cell >= 0 && !read_span_has(cells, cell)) cell = c->tables[c->cells[cell].table].cell;
+  return cell >= 0;
+}
+
 // Whatever a chapter is made of, this holds.
 static void sound(const ReadChapter *c) {
   int32_t at = 0;
@@ -114,19 +120,17 @@ static void sound(const ReadChapter *c) {
       const ReadCell *cell = &c->cells[k];
       CHECK(cell->table == t && cell->row >= 0 && cell->column >= 0 && cell->rows > 0 && cell->columns > 0 && cell->row + cell->rows <= it->rows &&
           cell->column + cell->columns <= it->columns);
-      for (int32_t p = cell->paragraphs.from; p < cell->paragraphs.to; p++) CHECK_INT(c->paragraphs[p].cell, k);
+      for (int32_t p = cell->paragraphs.from; p < cell->paragraphs.to; p++) CHECK(within(c, c->paragraphs[p].cell, (ReadSpan){k, k + 1}));
     }
-    for (int32_t p = it->paragraphs.from; p < it->paragraphs.to; p++) CHECK(c->paragraphs[p].cell >= it->cells.from && c->paragraphs[p].cell < it->cells.to);
+    for (int32_t p = it->paragraphs.from; p < it->paragraphs.to; p++) CHECK(within(c, c->paragraphs[p].cell, it->cells));
+    CHECK(it->cell < c->cell_count && it->beside < c->float_count);
   }
   for (int32_t k = 0; k < c->link_count; k++) CHECK(c->links[k].span.from <= c->links[k].span.to && (!k || c->links[k].span.from >= c->links[k - 1].span.from));
   for (int32_t k = 0; k < c->ruby_count; k++) CHECK(c->rubies[k].base.from < c->rubies[k].base.to && c->rubies[k].base.to <= c->length && (!k ||
       c->rubies[k].base.from >= c->rubies[k - 1].base.from));
-  int32_t before = 0;
-  for (int32_t n = 0; n < c->markup->count; n++) {
-    if (c->starts[n] < 0) continue;
-    CHECK(c->starts[n] >= before && c->starts[n] <= c->length && c->ends[n] >= 0 && c->ends[n] <= c->length);   // an empty one starts where the next words do, past its end
-    before = c->starts[n];
-  }
+  for (int32_t n = 0; n < c->markup->count; n++) if (c->starts[n] >= 0) CHECK(c->starts[n] <= c->length && c->ends[n] >= 0 && c->ends[n] <= c->length);   // an empty one starts where the next words do, past its end
+  const ReadChapterInside *in = read_chapter_inside(c);
+  for (int32_t k = 1; k < in->begun_count; k++) CHECK(c->starts[in->begun[k]] >= c->starts[in->begun[k - 1]]);
   // Every unit of the book's own answers to its place and back.
   for (int32_t k = 0; k < c->run_count; k++) {
     ReadPosition p;
@@ -175,6 +179,9 @@ static void letters(void) {
 
 static void lists(void) {
   PAGE("", "<ul><li>a<ul><li>b</li></ul></li><li><p>c</p><p>d</p></li></ul>", "[m]•→a\n[m]◦→b\n[m]•→c\nd\n");
+  const ReadChapter *c = made("", "<ul><li>a<ul><li>b</li></ul></li></ul><p>c</p>");
+  CHECK(c->paragraphs[0].before == 16 && c->paragraphs[1].before == 0 && c->paragraphs[2].before == 16);
+  aza_snap_drop(c);
   PAGE("", "<ol start='3' type='A'><li>a</li><li value='28'>b</li></ol><ol type='i'><li>x</li><li>y</li></ol>", "[m]C.→a\n[m]AB.→b\n[m]i.→x\n[m]ii.→y\n");
   PAGE("", "<ol reversed='reversed'><li>a</li><li>b<ol><li>n</li></ol></li><li>c</li></ol>", "[m]3.→a\n[m]2.→b\n[m]1.→n\n[m]1.→c\n");
   PAGE("ul{list-style:none}", "<ul><li>a</li></ul>", "a\n");
@@ -188,6 +195,10 @@ static void tables(void) {
   PAGE("", "<table><tr><td><h2>T</h2></td><td>x</td></tr></table>", "[h]T\nx\n");
   PAGE("", "<table role='presentation'><tr><td>a</td><td>b</td></tr></table>", "a\nb\n");
   PAGE("", "<table><tr><td><table><tr><th>a</th><td>b</td></tr></table></td><td>c</td></tr></table>", "[center c0,0]a\n[c0,1]b\nc\n");
+  // A table in a table, and in a float; one deeper is blocks.
+  PAGE("", "<table><tr><th>a</th><td>b<table border='1'><tr><td>c</td><td>d</td></tr></table>e</td></tr></table>", "[center c0,0]a\n[c0,1]b\n[c0,0]c\n[c0,1]d\n[c0,1]e\n");
+  PAGE(".s{float:right}", "<div class='s'><table border='1'><tr><td>a</td><td>b</td></tr></table></div><p>c</p>", "[c0,0 float0]a\n[c0,1 float0]b\nc\n");
+  PAGE("", "<table border='1'><tr><td><table border='1'><tr><td><table border='1'><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table></td></tr></table>", "[c0,0]a\n[c0,0]b\n[c0,1]c\n");
   PAGE("div{display:table} p{display:table-cell}", "<div><p>a</p><p>b</p></div>", "[c0,0]a\n[c0,1]b\n");
   const ReadChapter *c = made("td{border:1px solid;vertical-align:top} th{background:#eee}",
       "<table style='width:50%'><tr><th colspan='2'>x</th></tr><tr><td>a</td><td align='right'>b</td></tr></table>");
@@ -200,6 +211,10 @@ static void tables(void) {
   read_chapter_text(c, (ReadSpan){0, c->length}, &out);
   CHECK_STR(aza_all(&out), "x\na\tb\n");
   aza_free(&out);
+  aza_snap_drop(c);
+  // Lines round every cell, as the table's `border` asks, unless a cell says otherwise; and only round the table, if that is all it has.
+  c = made(".o{border:1px solid}", "<table border='1'><tr><td>a</td><td style='border:none'>b</td></tr></table><table class='o'><tr><td>a</td><td>b</td></tr></table>");
+  CHECK(c->cells[0].edges == 15 && c->cells[1].edges == 0 && c->cells[2].edges == (1 | 4 | 8) && c->cells[3].edges == (1 | 2 | 4));
   aza_snap_drop(c);
 }
 
@@ -235,6 +250,24 @@ static void beside(void) {
   PAGE(".s{float:right;width:40%}", "<div class='s'><p>a</p><p>b</p></div><p>c</p>", "[float0]a\n[float0]b\nc\n");
   PAGE(".s{float:left;width:100%}", "<div class='s'>a</div><p>c</p>", "a\nc\n");
   PAGE(".n{background:#eee;padding:1em} h2{border-bottom:1px solid}", "<div class='n'><p>a</p><p>b</p></div><h2>c</h2><p>d</p>", "[box0]a\n[box0]b\n[h box1]c\nd\n");
+  // What floats in a paragraph's words is set before them, and knows where it stood; its own numbers are small and no large letters. Hidden with what it is in, it is nothing.
+  PAGE(".s{float:right;width:40%}", "<p>One <i>two <span class='s'>side</span>three</i></p><p>x</p>", "[float0]side\nOne two three\nx\n");
+  PAGE(".n{float:right;font-size:.7em}", "<p><span class='n'>5</span>But thee</p>", "[float0]5\nBut thee\n");
+  PAGE(".s{float:left;width:30%}", "<ul><li><span class='s'>a</span>b</li></ul>", "[float0]a\n[m]•→b\n");
+  PAGE(".s{float:left}", "<table><tr><th>a</th><td>b <span class='s'>c</span>d</td></tr></table>", "[center c0,0]a\n[c0,1 float0]c\n[c0,1]b d\n");
+  PAGE(".s{float:left}", "<p>a <b style='display:none'><i class='s'>b</i></b>c</p>", "a c\n");
+  const ReadChapter *in = made(".s{float:right;width:40%}", "<p>One <i>two <span class='s'>side</span>three</i></p><h2>x</h2>");
+  CHECK(in->floats[0].inside && in->floats[0].at == 1 && !strcmp(utf8(in, (ReadSpan){in->floats[0].from, in->floats[0].from + 6}), " three"));
+  // A stretch marked across it, and one that ends in it.
+  ReadSpan marked;
+  CHECK(read_chapter_find(in, AZA_STR("epubcfi(/6/2!/4/2,/1:0,/2/3:5)"), &marked) && !strcmp(utf8(in, marked), "One two three"));
+  CHECK(read_chapter_find(in, AZA_STR("epubcfi(/6/2!/4/2,/1:0,/2/2/1:4)"), &marked) && marked.to > marked.from);
+  aza_snap_drop(in);
+  // Side by side without a space, but far from each other.
+  PAGE(".p{position:absolute;right:0}", "<p><span class='p'>[Pg 2]</span>She had</p><p>re<span class='p'>[Pg 3]</span>ason</p>", "[Pg 2] She had\nre [Pg 3] ason\n");
+  PAGE(".t{display:inline-block;width:27px}", "<p><span class='t'>1.</span>Find it</p>", "1. Find it\n");
+  PAGE("div{display:flex}", "<div><span>Serves 4</span><span>40 min</span></div>", "Serves 4 \u2003 40 min\n");
+  PAGE("abbr{font-variant:all-small-caps}", "<p>400 <abbr>BC</abbr></p>", "400 bc\n");
   const ReadChapter *c = made(".d{float:left;font-size:3em}", "<p><span class='d'>T</span>he <i>end</i></p><p><span class='d'>I</span> am</p>");
   uint16_t said[64];
   AzaBuf out = {0};
@@ -248,8 +281,17 @@ static void beside(void) {
   CHECK(c->styles[c->styled[0].style].size == 48 && c->floats[0].at == 1 && c->floats[0].wide == 0);
   aza_snap_drop(c);
   c = made(".n{border:2px solid #00f;margin:0 1em;padding:8px}", "<div class='n'><p>a</p></div>");
-  CHECK(c->boxes[0].edges == 15 && c->boxes[0].thick == 2 && c->boxes[0].inside == 8 && c->boxes[0].left == 16 && c->paragraphs[0].left == 26 &&
-      (c->boxes[0].edge & 0xFFFFFF) == 0xFF);
+  CHECK(c->boxes[0].edges == 15 && c->boxes[0].thick[3] == 2 && c->boxes[0].over == 8 && c->boxes[0].left == 16 && c->paragraphs[0].left == 26 &&
+      (c->boxes[0].edge[3] & 0xFFFFFF) == 0xFF);
+  aza_snap_drop(c);
+  // A border at one side is as thick and as coloured as it alone; a bar at the side has no room above it.
+  c = made(".n{border:1px solid #bbb;border-left:6px solid #00f;padding:0 1em} blockquote{border-left:3px solid;padding-left:1em}", "<div class='n'><p>a</p></div><blockquote><p>b</p></blockquote>");
+  CHECK(c->boxes[0].thick[3] == 6 * 16 / 16.f && c->boxes[0].thick[0] == 1 && (c->boxes[0].edge[3] & 0xFFFFFF) == 0xFF && (c->boxes[0].edge[1] & 0xFFFFFF) == 0xBBBBBB);
+  CHECK(c->boxes[1].edges == 8 && c->boxes[1].over == 0 && c->boxes[1].under == 0);
+  aza_snap_drop(c);
+  // Verse isn't filled out, nor are its words broken.
+  c = made("p{text-align:left;padding-left:2em;text-indent:-2em}", "<p>The wind came over the water</p>");
+  CHECK(c->paragraphs[0].align == READ_START && !c->paragraphs[0].hyphens);
   aza_snap_drop(c);
 }
 
@@ -338,8 +380,23 @@ static void hostile(void) {
                                 "li{text-transform:uppercase} td{text-transform:capitalize}"
                                 "div{display:table} span{display:table-cell} q{writing-mode:vertical-rl}", body.at);
     sound(c);
+    if (aza_failures) { fprintf(stderr, "%s\n", body.at); exit(1); }
     aza_free(&body);
     aza_snap_drop(c);
+  }
+  // A page that is no page: without a body, or only a drawing.
+  static const char *const bare[] = {"<foo>a<b style='float:left'>b</b><ul><li>c</li></ul></foo>", "<svg xmlns='http://www.w3.org/2000/svg'><image/></svg>", "<img/>", "<br/>", "<math><mi>x</mi></math>"};
+  for (size_t k = 0; k < sizeof bare / sizeof *bare; k++) {
+    ReadNames *names = read_names_new();
+    static ReadPart part = {.path = AZA_STR("a.svg"), .linear = true};
+    ReadEpub *book = aza_snap_new(sizeof *book, NULL);
+    book->parts = &part, book->part_count = 1, book->names = names;
+    const ReadMarkup *m = read_markup(aza_str(bare[k]), names, false);
+    ReadSheet *sheet = read_sheet_new(names);
+    ReadLook look = plain_look();
+    const ReadChapter *c = read_chapter(book, 0, m, sheet, &look);
+    if (c) sound(c);
+    aza_snap_drop(c), aza_snap_drop(sheet), aza_snap_drop(m), aza_snap_drop(book), aza_snap_drop(names);
   }
   static const char *const deep[][2] = {{"<div>", "</div>"}, {"<table><tr><td>", "</td></tr></table>"}, {"<ruby>x<rt>y</rt>", "</ruby>"}, {"<ul><li>", "</li></ul>"},
       {"<span class='f'>", "</span>"}, {"<b><img alt='w'/>", "</b>"}, {"<blockquote class='b'>", "</blockquote>"}};

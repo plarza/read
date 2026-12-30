@@ -1,0 +1,102 @@
+// What only real fingers on a real screen show: the system's selection, its keyboard and its sheets, and the app going away and coming back. Run by scripts/app.sh hands.
+#import <XCTest/XCTest.h>
+
+@interface Hands : XCTestCase
+@end
+@implementation Hands {
+  XCUIApplication *_app;
+}
+- (void)setUp {
+  self.continueAfterFailure = NO;
+  NSDictionary *its = NSProcessInfo.processInfo.environment;
+  _app = [XCUIApplication new];
+  _app.launchEnvironment =
+      @{@"READ_LIBRARY": [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString], @"READ_ADD": its[@"READ_BOOKS"], @"READ_TESTING": @"1"};
+  [_app launch];
+}
+- (XCUIElement *)called:(NSString *)name {
+  return [[_app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:[NSPredicate predicateWithFormat:@"label BEGINSWITH %@", name]].firstMatch;
+}
+- (void)press:(NSString *)name {
+  XCUIElement *e = [self called:name];
+  XCTAssert([e waitForExistenceWithTimeout:16], @"nothing is called %@", name);
+  [e tap];
+}
+- (XCUICoordinate *)at:(CGFloat)x:(CGFloat)y {
+  return [_app coordinateWithNormalizedOffset:CGVectorMake(x, y)];
+}
+- (void)picture:(NSString *)name {
+  NSString *folder = NSProcessInfo.processInfo.environment[@"READ_PICTURES"];
+  if (folder.length) [XCUIScreen.mainScreen.screenshot.PNGRepresentation writeToFile:[folder stringByAppendingFormat:@"/%@.png", name] atomically:YES];
+}
+- (void)opened {
+  [self press:@"The Lantern Road"];
+  XCTAssert([[self called:@"The Spare Room"] waitForNonExistenceWithTimeout:8]);
+  sleep(1);
+  [[self at:.8:.5] pressForDuration:.05 thenDragToCoordinate:[self at:.2:.5]]; // off the title, onto words
+  sleep(1);
+}
+
+- (void)testAWordIsSelectedWithTheSystemsHandles {
+  [self opened];
+  [[self at:.5:.45] pressForDuration:.8];
+  [self picture:@"1-word"];
+  XCTAssert([[self called:@"Copy"] waitForExistenceWithTimeout:4]);
+  [self press:@"Look Up"], sleep(8), [self picture:@"2-look-up"];
+  [_app terminate];
+}
+- (void)testAHandleIsDraggedAndThePageStays {
+  [self opened];
+  [[self at:.5:.45] pressForDuration:.8];
+  XCTAssert([[self called:@"Copy"] waitForExistenceWithTimeout:4]);
+  [[self at:.582:.463] pressForDuration:.2 thenDragToCoordinate:[self at:.8:.6]];   // the one at the word's end
+  sleep(1), [self picture:@"10-dragged"];
+  XCTAssert([[self called:@"Copy"] waitForExistenceWithTimeout:4]);
+}
+- (void)testWordsAreSharedAndTranslated {
+  [self opened];
+  [[self at:.5:.45] pressForDuration:.8];
+  [self press:@"Share"], sleep(8), [self picture:@"3-share"];
+  [[self at:.5:.05] tap], sleep(1);
+  [[self at:.5:.45] pressForDuration:.8];
+  [self press:@"Translate"], sleep(8), [self picture:@"4-translate"];
+  [_app terminate];
+}
+- (void)testATapBesideASelectionOnlyPutsItAway {
+  [self opened];
+  [[self at:.5:.45] pressForDuration:.8];
+  XCTAssert([[self called:@"Copy"] waitForExistenceWithTimeout:4]);
+  [[self at:.5:.8] tap];
+  XCTAssert([[self called:@"Copy"] waitForNonExistenceWithTimeout:4]);
+  XCTAssert(![self called:@"Contents"].exists);
+  [[self at:.5:.8] tap];
+  XCTAssert([[self called:@"Contents"] waitForExistenceWithTimeout:4]);
+  [self picture:@"5-controls"];
+}
+- (void)testWordsAreTypedAndFound {
+  [self press:@"Titles, authors"];
+  XCTAssert([_app.keyboards.firstMatch waitForExistenceWithTimeout:8]);
+  for (NSString *key in @[@"q", @"u", @"i", @"l", @"l", @"o", @"n"]) [_app.keys[key] tap];
+  sleep(2), [self picture:@"6-typed"];
+  XCTAssert([[self called:@"The Lantern Road"] waitForExistenceWithTimeout:8]);
+}
+- (void)testGoneAndBackItIsWhereItWas {
+  [self opened];
+  [XCUIDevice.sharedDevice pressButton:XCUIDeviceButtonHome];
+  XCTAssert([_app waitForState:XCUIApplicationStateRunningBackground timeout:8] || _app.state == XCUIApplicationStateRunningBackgroundSuspended);
+  sleep(4), [_app activate], sleep(1);
+  [self picture:@"7-back"];
+  XCTAssert(![self called:@"The Spare Room"].exists);
+}
+- (void)testTheSystemsPickersOpen {
+  [self press:@"Add books"];
+  XCTAssert([_app.navigationBars.firstMatch waitForExistenceWithTimeout:32]);
+  sleep(2), [self picture:@"8-files"];
+}
+- (void)testACoverIsPicked {
+  XCUIElement *book = [self called:@"Tide Tables"];
+  XCTAssert([book waitForExistenceWithTimeout:16]);
+  [book pressForDuration:.8];
+  [self press:@"Details"], [self press:@"Change cover"], sleep(8), [self picture:@"9-photos"];
+}
+@end

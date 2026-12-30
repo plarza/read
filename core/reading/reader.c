@@ -50,6 +50,10 @@ struct ReadReader {
   // An anchor that was gone to stays as it is for as long as its page is the one showing, whatever was looked at between.
   AzaBuf given;
   int32_t given_part, given_page, given_start;
+  // The place as it was opened, followed or kept last. Closing the book there says nothing: another device may have read on since, or somebody have said that the
+  // book isn't finished.
+  AzaBuf rest;
+  bool rest_end;                                                // the end was reached there
   bool only_opened;                                             // nothing moved since it was opened, and it never was read: no place is kept
 
   bool scrubbing;
@@ -392,9 +396,15 @@ const char *read_mark_id(const ReadReader *r, int32_t mark) { return mark < 0 ||
 
 // ---- where the reader is
 
+static void rests(ReadReader *r) {
+  copy(&r->rest, aza_all(&r->anchor));
+  r->rest_end = r->at_end;
+}
+
 static void keep(ReadReader *r) {
-  if (!r->anchor.length || (r->only_opened && aza_same(aza_all(&r->anchor), aza_all(&r->given)))) return;
+  if (!r->anchor.length || (aza_same(aza_all(&r->anchor), aza_all(&r->rest)) && (r->only_opened || r->at_end == r->rest_end))) return;
   r->only_opened = false;
+  rests(r);
   const char *heading = r->line >= 0 ? r->lines[r->line].title : NULL;
   read_keep_place(r->library, r->id, aza_all(&r->anchor), r->progress, aza_str(heading), r->at_end);
 }
@@ -651,8 +661,9 @@ typedef struct {
   ReadSpan span;
 } Target;
 
-// Laid out again it is still there: the match stays lit, and a scroll as far down. A jump is on its way there from here, unless the slider is in hand.
-typedef enum { OPENS, JUMPS, STAYS } Why;
+// Laid out again it is still there: the match stays lit, and a scroll as far down. A jump is on its way there from here, unless the slider is in hand; one that
+// follows another device keeps no place, wherever it comes out: the place is that device's.
+typedef enum { OPENS, JUMPS, FOLLOWS, STAYS } Why;
 
 static bool load(ReadReader *r, int32_t part, Target to, Why why) {
   if (part < 0 || part >= r->open.parts) return false;
@@ -663,7 +674,7 @@ static bool load(ReadReader *r, int32_t part, Target to, Why why) {
   if (!set) set = beside(r, &found, -1);
   if (!set) return false;
   if (found != part) to = (Target){.how = TO_START};
-  int32_t before_part = r->part, before = r->set && why == JUMPS ? stands(r) : 0, length = INT32_MAX, at = 0;
+  int32_t before_part = r->part, before = r->set && (why == JUMPS || why == FOLLOWS) ? stands(r) : 0, length = INT32_MAX, at = 0;
   if (r->kind->exact) r->kind->text(set, found, &length);
   if (why != STAYS) r->match.lit = false;
   switch (to.how) {
@@ -708,7 +719,6 @@ static bool load(ReadReader *r, int32_t part, Target to, Why why) {
   } else {
     take(r);
   }
-  if (why == OPENS && r->given_part < 0) copy(&r->given, aza_all(&r->anchor));
   if (why != STAYS) r->y = 0;
   const ReadLeaf *l = r->type.scroll ? leaf_of(r, set, found, 0) : NULL;
   if (l) {
@@ -719,9 +729,10 @@ static bool load(ReadReader *r, int32_t part, Target to, Why why) {
   r->kind->near(&r->open, set, found, paging(r) ? r->kind->units(set, r->page) : (ReadSpan){r->top, r->top + 1});
   report(r);
   aza_snap_drop(set);
+  if (why == OPENS || why == FOLLOWS) rests(r);
   if (why == OPENS) return true;
   ReadMove move = READ_STAYS;
-  if (why == JUMPS && !r->scrubbing) {
+  if (why != STAYS && !r->scrubbing) {
     int32_t now = stands(r);
     if (before_part != r->part) move = r->part < before_part ? READ_BACK : READ_ON;
     else if (before != now) move = now < before ? READ_BACK : READ_ON;
@@ -733,15 +744,15 @@ static bool load(ReadReader *r, int32_t part, Target to, Why why) {
   return true;
 }
 
-static bool go_anchor(ReadReader *r, AzaStr anchor) { return load(r, r->kind->part_of(anchor), (Target){.how = TO_ANCHOR, .text = anchor}, JUMPS); }
-
-void read_go_anchor(ReadReader *r, const char *anchor) { go_anchor(r, aza_str(anchor)); }
-
-void read_go(ReadReader *r, double progress) {
+static bool go_anchor(ReadReader *r, AzaStr anchor, Why why) { return load(r, r->kind->part_of(anchor), (Target){.how = TO_ANCHOR, .text = anchor}, why); }
+static void go(ReadReader *r, double progress, Why why) {
   Target to = {.how = TO_SHARE};
   int32_t part = r->kind->part_at(&r->open, progress, &to.through);
-  load(r, part, to, JUMPS);
+  load(r, part, to, why);
 }
+
+void read_go_anchor(ReadReader *r, const char *anchor) { go_anchor(r, aza_str(anchor), JUMPS); }
+void read_go(ReadReader *r, double progress) { go(r, progress, JUMPS); }
 
 void read_go_line(ReadReader *r, int32_t line) {
   if (line < 0 || line >= r->line_count || r->line_part[line] < 0) return;
@@ -809,7 +820,7 @@ void read_forget_return(ReadReader *r) { r->came.on = false; }
 void read_go_back(ReadReader *r) {
   if (!r->came.on) return;
   r->came.on = false;
-  if (!go_anchor(r, aza_all(&r->came.anchor))) read_go(r, r->came.progress);
+  if (!go_anchor(r, aza_all(&r->came.anchor), JUMPS)) read_go(r, r->came.progress);
 }
 
 void read_unmatch(ReadReader *r) {
@@ -824,7 +835,7 @@ void read_followed(ReadReader *r) {
   if (r->scrubbing || !b->placed) return;
   if (b->anchor && aza_same(aza_str(b->anchor), aza_all(&r->anchor))) return;
   mark_return(r, true);
-  if (!b->anchor || !go_anchor(r, aza_str(b->anchor))) read_go(r, b->progress);
+  if (!b->anchor || !go_anchor(r, aza_str(b->anchor), FOLLOWS)) go(r, b->progress, FOLLOWS);
 }
 
 bool read_page_at(ReadReader *r, double progress, int32_t *page, int32_t *of) {
@@ -926,6 +937,7 @@ static void end(ReadReader *r) {
   aza_arena_free(&r->arena);
   aza_free(&r->anchor);
   aza_free(&r->given);
+  aza_free(&r->rest);
   aza_free(&r->came.anchor);
   free(r->stretches);
   free(r->highlights);

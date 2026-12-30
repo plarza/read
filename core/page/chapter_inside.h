@@ -5,7 +5,7 @@
 typedef struct { int32_t id, node; } ReadNamed;
 typedef struct {
   ReadChapter c;                 // first: what everybody sees
-  const int32_t *begun;          int32_t begun_count;           // elements that start somewhere in the text, in the document's order, and so by where
+  const int32_t *begun;          int32_t begun_count;           // elements that start somewhere in the text, by where, and those that start at one place in the document's order
   const ReadNamed *named;        int32_t named_count;           // elements with an ID, by its number; of alike ones the first
   AzaStr path;                   // of its own file
 } ReadChapterInside;

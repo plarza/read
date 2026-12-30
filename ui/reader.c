@@ -222,7 +222,7 @@ void reader_controls(bool shown) {
   if (!book.on || (here.controls.to > 0) == shown) return;
   here.controls.to = shown;
   read_pace_rests();
-  if (shown) marking_end();
+  if (shown && !on.wide) marking_end();                        // a mouse on its way to the colours brings the controls too
   if (!on.wide) host.wish(UI_BARS, shown ? "1" : "", (Rect){});
   az_wake();
 }

@@ -8,7 +8,7 @@
 
 #include <stdlib.h>
 
-#include <CoreFoundation/CoreFoundation.h>
+#include <CoreText/CoreText.h>
 
 typedef struct {
   int32_t start, length, spaces;                                // the spaces after it aren't in its length
@@ -116,6 +116,7 @@ static float times(SetBreaker *b, const ReadParagraph *p) {
     ReadMetrics m = read_metrics(b->type, read_font(b->type, b->chapter, p->style));
     b->tall.times = read_most(1, p->leading * p->size / read_most(1, m.ascent + m.descent + m.leading));
     b->tall.least = (m.ascent + m.descent) * b->tall.times;
+    b->tall.own = m;
     b->tall.style = p->style;
     b->tall.size = p->size;
     b->tall.leading = p->leading;
@@ -208,7 +209,8 @@ float set_reading(ReadType *t, const ReadChapter *c, int32_t ruby, bool vertical
   while (square < n && ((units[square] >= 0x3041 && units[square] <= 0x30FF) || (units[square] >= 0x4E00 && units[square] <= 0x9FFF))) square++;
   if (square == n) return (float)n * c->styles[style].size * SET_READING;
   AzaArena arena = {0};
-  float width = read_shape_text(t, units, n, read_font_sized(t, read_font(t, c, style), SET_READING), vertical, &arena)->width;
+  // Two in letters, side by side, are two words.
+  float width = read_shape_text(t, units, n, read_font_sized(t, read_font(t, c, style), SET_READING), vertical, &arena)->width + c->styles[style].size * SET_READING * .25f;
   aza_arena_free(&arena);
   return width;
 }
@@ -779,8 +781,23 @@ static void put(SetBreaker *b, const Run *r, Stand *s, int32_t most, bool last) 
       ascent = m.ascent;
       descent = m.descent;
     }
-    // A script that stands lower than the block's own type has lines as far apart as that has.
-    float spare = read_most((ascent + descent) * (s->times - 1), b->tall.least - ascent - descent), above = spare / 2, below = spare - above;
+    // Lines stand as far apart as the block's own type has them, whatever else is on one: another script, a word in another face. Larger letters have their own room.
+    ReadMetrics own = b->tall.own;
+    if (s->vertical) own.ascent = own.descent = (own.ascent + own.descent) / 2;
+    float spare = (ascent + descent) * (s->times - 1), above = spare / 2, below = spare - above;
+    bool even = ascent + descent <= (own.ascent + own.descent) * 1.02f;
+    if (!even) {
+      even = true;
+      for (int32_t q = piece; q <= e->piece && even; q++) even = (float)CTFontGetSize(read_font_ref(b->type, r->segs[q].font)) <= s->p->size * 1.02f;
+    }
+    if (even) {
+      float half = (b->tall.least - own.ascent - own.descent) / 2, slight = s->p->size * .125f;
+      // What a font says it needs is more than its letters take: a little of that doesn't move the lines.
+      if (ascent - half - own.ascent < slight) ascent = read_least(ascent, half + own.ascent);
+      if (descent - half - own.descent < slight) descent = read_least(descent, half + own.descent);
+      above = read_most(0, half + own.ascent - ascent);
+      below = read_most(0, half + own.descent - descent);
+    }
     if (s->over > 0 || s->under > 0) {
       // Readings stand on the squares of what they are over. Lines with letters of another height among them are as far apart as the others.
       float size = s->p->size, up = b->vertical ? .5f : SET_SQUARE;
@@ -794,6 +811,13 @@ static void put(SetBreaker *b, const Run *r, Stand *s, int32_t most, bool last) 
       float up = b->vertical ? picture / 2 : picture, down = b->vertical ? picture / 2 : 0;
       above = read_most(2, above - read_most(0, up - ascent));
       below = read_most(2, below - read_most(0, down - descent));
+      const ReadParagraph *next = s->number + 1 < b->chapter->paragraph_count ? s->p + 1 : NULL;
+      if (e->end - start == 1 && ends && last && !s->begun && picture > s->p->size * 2 && s->p->beside < 0 && s->p->cell < 0) {
+        // One by itself stands half an em off from the words above and below it, where the book leaves no room and the page has it.
+        float some = read_least(s->p->size / 2, (b->high + 8 - picture) / 2);
+        above = read_most(2, some - s->p->before);
+        below = read_most(2, some - (next ? next->before : 0));
+      }
       ascent = read_most(ascent, up);
       descent = read_most(descent, down);
     }
@@ -826,7 +850,7 @@ static Run pieces_of(SetBreaker *b, int32_t number, float width, Stand *s) {
   return b->pieces && read_span_length(b->pieces->paragraphs[number - b->base]) ? words(b, number) : shaped(b, p, span, width, 0);
 }
 
-void set_paragraph(SetBreaker *b, int32_t number, float width, const SetRoom *beside) {
+void set_paragraph(SetBreaker *b, int32_t number, float width, const SetRoom *beside, int32_t rooms) {
   const ReadParagraph *p = &b->chapter->paragraphs[number];
   Stand s = {.p = p, .number = number, .width = width, .times = times(b, p), .vertical = b->vertical};
   size_t first = b->lines.count;
@@ -835,7 +859,7 @@ void set_paragraph(SetBreaker *b, int32_t number, float width, const SetRoom *be
   if (b->chapter->ruby_count || b->marked) set_above(b->chapter, p->span, &s.over, &s.under);
   if (b->annotated && !p->heading) s.over = read_most(s.over, p->size * SET_READING_ROOM);
   Run all = pieces_of(b, number, width, &s);
-  int32_t near = beside ? beside->lines : 0;
+  int32_t near = rooms ? beside->lines : 0;
   // A line feed in a paragraph ends a line and begins another as if nothing had been before.
   for (int32_t from = 0; from < all.count;) {
     int32_t to = from;
@@ -843,8 +867,9 @@ void set_paragraph(SetBreaker *b, int32_t number, float width, const SetRoom *be
     Run r = {all.segs + from, to + 1 - from, 0, all.segs[from].x, all.segs[from].gaps};
     bool last = to == all.count - 1;
     for (;;) {
-      s.left = near > 0 ? beside->left : 0;
-      s.right = near > 0 ? beside->right : 0;
+      while (rooms && near <= 0) near = --rooms ? (++beside)->lines : 0;
+      s.left = rooms ? beside->left : 0;
+      s.right = rooms ? beside->right : 0;
       find(b, &r, &s);
       int32_t most = near > 0 && (int32_t)b->points.count > near ? near : (int32_t)b->points.count;
       put(b, &r, &s, most, last);

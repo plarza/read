@@ -7,6 +7,8 @@
 #define ROOM_MOST 4               // ems between two blocks
 #define SIDES_MOST 12             // ems both sides of a block take, however deep it is nested
 #define COLUMNS_MOST 64           // of a table; one with more is set as blocks
+#define TABLES_DEEP 2             // a table in a table; the cells of any deeper are blocks
+#define LOOKED_MOST 16            // inline elements between a block and what floats in its text
 #define TOGETHER_MOST 64          // paragraphs that are kept on a page
 #define RUBY_MOST 4               // <ruby> in <ruby>; the readings of any deeper have no place
 #define CAP_MOST 8                // units of large first letters, and how many times the text's size
@@ -17,7 +19,7 @@
   A(SRC, "src") A(HREF, "href") A(ALT, "alt") A(TYPE, "type") A(ROLE, "role") A(DIR, "dir") A(LANG, "lang") A(HIDDEN, "hidden") A(START, "start") A(VALUE, "value") \
   A(REVERSED, "reversed") A(COLSPAN, "colspan") A(ROWSPAN, "rowspan") A(WIDTH, "width") A(HEIGHT, "height") A(ALIGN, "align") A(VALIGN, "valign") A(BORDER, "border") \
   A(POSTER, "poster") A(DATA, "data") A(DISPLAY, "display") A(OPEN, "open") A(CLOSE, "close") A(SEPARATORS, "separators") \
-  A(NAME, "name") A(NAMESPACE, "required-namespace") A(SPAN, "span")
+  A(NAME, "name") A(NAMESPACE, "required-namespace") A(SPAN, "span") A(STYLE, "style")
 #define ATTRIBUTE(id, text) A_##id,
 typedef enum { ATTRIBUTES(ATTRIBUTE) A_COUNT } Attribute;
 #undef ATTRIBUTE
@@ -49,6 +51,7 @@ typedef struct {
   bool heading, hyphens, math;
 } Context;
 
+#define LIST(type) struct { type *items; size_t count, room; }
 typedef enum { FLOW, TABLE, PART, ROW, CELL, CAPTION } Role;
 
 // An element that is open.
@@ -56,7 +59,7 @@ typedef struct {
   int32_t node, next;             // next: the child that comes next, or -1
   Context c;
   Role role;                      // single: only `next` of its children; chosen: a <switch> has shown its mathematics
-  bool block, list, keeps, breaks_after, joins_after, floats, aside, ruby, base, quotes, row_made, single, chosen, cap;
+  bool block, list, keeps, breaks_after, joins_after, floats, aside, ruby, base, quotes, row_made, single, chosen, cap, apart, flex;
   CssWord marks;                  // LIST_STYLE, as a list says it for its items
   int32_t marks_text;             // or a text for all of them, or -1
   int32_t counter, step;          // the list's around this one, to go back to
@@ -75,17 +78,22 @@ typedef struct { ReadSpan text; int32_t level; int8_t under; } Reading;
 typedef struct { ReadSpan span; int32_t paragraph; } Base;
 typedef struct { AzaStr name; bool other; char kind[3]; CFLocaleRef locale; } Language;    // other: not the one the reader's look breaks words in
 
+typedef struct { int32_t node, is; } Lifted;
+typedef struct { int32_t table, at, is; } Placed;                // a cell: which of all tables it is in, by the order they begin; its place there; and its number in the chapter, or, of a table that isn't one, -1, or -2 less the cell around it
+
 typedef struct {
-  bool on, any, broken, plain, told, long_cells, headed, collapsed, edges;   // any: a cell came; plain: it says itself it's for the layout; told: it has heads, rules or a caption
+  LIST(ReadCell) its;
+  int32_t number, first, tables, floats, outer, beside;         // number: by the order they begin; first: its first cell in `placed`; tables, floats: as `cells`; outer: the cell around it, or -1
+  bool on, any, broken, plain, told, long_cells, headed, collapsed, back, ruled;   // any: a cell came; plain: it says itself it's for the layout; told: it has heads, rules or a caption; back: from the right; ruled: lines round every cell
   bool heads, all_heads;          // in a <thead>; so far this row's cells are all <th>
-  int32_t cells, paragraphs, frames;   // how many there were before it
+  int32_t paragraphs, frames;     // how many there were before it
   int32_t row, column, rows, columns, head_rows, group, wides;
+  uint8_t edges;
   float left, right, wide;
   uint32_t busy[COLUMNS_MOST];    // rows a cell from above still reaches down through this column
   float columns_wide[COLUMNS_MOST];
 } Table;
 
-#define LIST(type) struct { type *items; size_t count, room; }
 typedef struct {
   const ReadEpub *book;
   const ReadMarkup *m;
@@ -97,7 +105,7 @@ typedef struct {
   AzaStr folder;
   int32_t attribute[A_COUNT], element[E_COUNT];
   int32_t *starts, *ends, *first_run;
-  bool vertical;
+  bool vertical, from_left;
   float root;                     // a `rem`
 
   uint16_t *units; int32_t length, room;
@@ -119,7 +127,12 @@ typedef struct {
   LIST(ReadSpan) made_spans;
   LIST(ReadNote) notes;
   LIST(ReadNamed) named;
+  LIST(Placed) placed;
+  LIST(Table) around;             // the tables round the one that is being read
   LIST(Open) open;
+  LIST(Lifted) lifted;            // what floats in a paragraph's text is set before it: which nodes, and which of `floats`. In the document's order
+  int32_t looked;                 // floats were looked for as far as this node
+  bool lifting;                   // what is entered now floats
   LIST(int32_t) waiting;          // elements begun with nothing set yet: they start where the next unit goes
   LIST(Ruby) ruby;
   LIST(Base) bases;
@@ -138,10 +151,12 @@ typedef struct {
   struct { int32_t node, dom, style; } space;                   // node -1: none waits
   float gap;                      // room between blocks, collapsed as CSS does: the larger wins
   bool page;                      // the next paragraph begins a page
+  uint8_t apart;                  // what comes next doesn't touch what is before it: 1 a space, 2 a wide one
   uint8_t clear;
   int32_t block, box, cell, beside;
   float set_aside;                // `gap` as it was before a float or a note
   bool aside, page_aside;
+  int32_t tables_begun;
   int32_t keeps;
   int32_t counter, step;
   bool counts;
@@ -153,8 +168,8 @@ typedef struct {
 static inline bool inside(const ReadMarkup *m, int32_t in, int32_t k) { return k < m->nodes[in].end; }
 static inline CssWord word(const CssDeclared *d, CssProperty p) { return d->is[p].kind == CSS_WORD ? d->is[p].word : CSS_NONE; }
 static inline bool has_word(const CssDeclared *d, CssProperty p) { return d->is[p].kind == CSS_WORD; }
-// Which of a property's four a side is, from above on: where lines run down, the side a block begins at is the right one, and a line's is above.
-static inline int32_t side(const Maker *b, int32_t k) { return b->vertical ? (k + 1) & 3 : k; }
+// Which of a property's four a side is, from above on: where lines run down, the side a block begins at is the right one, or the left, and a line's is above.
+static inline int32_t side(const Maker *b, int32_t k) { return b->from_left ? 3 - k : b->vertical ? (k + 1) & 3 : k; }
 static inline Open *top(Maker *b) { return &b->open.items[b->open.count - 1]; }
 static inline float bounded(float n, float low, float high) { return !(n > low) ? low : n > high ? high : n; }
 static inline bool open_paragraph(const Maker *b) { return b->is_open && !b->only_marker; }
@@ -176,7 +191,7 @@ void make_put(Maker *b, const uint16_t *units, int32_t count, Context *c, bool s
 void make_put_utf8(Maker *b, AzaStr text, Context *c, bool space);
 void make_line_break(Maker *b, Context *c);
 void make_put_picture(Maker *b, const ReadPicture *picture, ReadAsked asked, Context *c);
-void make_begin_float(Maker *b, bool right, float wide, float size);
+void make_begin_float(Maker *b, bool right, float wide, float size, const Context *in);
 void make_end_float(Maker *b);
 bool make_opens_quote(uint16_t u);
 void make_text(Maker *b, int32_t n, Open *o);
@@ -189,7 +204,9 @@ bool make_enter_math(Maker *b, Open *up, int32_t nth, int32_t n, int32_t tag, Op
 void make_leave_math(Maker *b, Open *o);
 
 // ---- chapter_table.c
-void make_begin_table(Maker *b, int32_t n, const Context *c, const CssDeclared *d);
+bool make_begin_table(Maker *b, int32_t n, const Context *c, const CssDeclared *d);   // false: it's too deep to be one
+static inline int32_t make_cell(const Maker *b) { return b->cell < 0 && b->t.on ? b->t.outer : b->cell; }   // what is set now is in
+void make_place(Maker *b);        // the numbers cells have in the chapter, for all that is in one
 void make_begin_group(Maker *b, bool heads);
 void make_end_group(Maker *b);
 void make_begin_row(Maker *b);

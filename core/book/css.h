@@ -9,8 +9,8 @@ typedef enum {
   CSS_PADDING_BOTTOM, CSS_PADDING_LEFT,
   // new with this engine
   CSS_COLOR, CSS_BACKGROUND, CSS_LEADING, CSS_LETTERS, CSS_WORDS, CSS_WIDTH, CSS_HEIGHT, CSS_MAX_WIDTH, CSS_MAX_HEIGHT, CSS_FLOAT, CSS_CLEAR, CSS_WRITING, CSS_ORIENTATION,
-  CSS_COMBINE, CSS_EMPHASIS, CSS_RUBY_POSITION, CSS_BORDER_TOP, CSS_BORDER_RIGHT, CSS_BORDER_BOTTOM, CSS_BORDER_LEFT, CSS_BORDER_COLOR, CSS_COLLAPSE, CSS_BREAK_BEFORE,
-  CSS_BREAK_AFTER, CSS_BREAK_INSIDE, CSS_HYPHENS, CSS_CONTENT_BEFORE, CSS_CONTENT_AFTER, CSS_FIRST_LETTER,
+  CSS_COMBINE, CSS_EMPHASIS, CSS_RUBY_POSITION, CSS_BORDER_TOP, CSS_BORDER_RIGHT, CSS_BORDER_BOTTOM, CSS_BORDER_LEFT, CSS_COLOR_TOP, CSS_COLOR_RIGHT, CSS_COLOR_BOTTOM,
+  CSS_COLOR_LEFT, CSS_COLLAPSE, CSS_POSITION, CSS_BREAK_BEFORE, CSS_BREAK_AFTER, CSS_BREAK_INSIDE, CSS_HYPHENS, CSS_CONTENT_BEFORE, CSS_CONTENT_AFTER, CSS_FIRST_LETTER,
   CSS_COUNT
 } CssProperty;
 typedef enum { CSS_EM, CSS_REM, CSS_PIXEL, CSS_PERCENT, CSS_NUMBER } CssUnit;
@@ -23,16 +23,18 @@ typedef enum {
   CSS_ALPHA, CSS_UPPER_ALPHA, CSS_DECIMAL, CSS_BULLET, CSS_CIRCLE, CSS_SQUARE, CSS_RTL, CSS_LTR, CSS_XX_SMALL, CSS_X_SMALL, CSS_SMALL, CSS_MEDIUM, CSS_LARGE, CSS_X_LARGE,
   CSS_XX_LARGE, CSS_XXX_LARGE, CSS_AUTO, CSS_ALWAYS, CSS_AVOID, CSS_VERTICAL_RL, CSS_VERTICAL_LR, CSS_UPRIGHT, CSS_SIDEWAYS, CSS_ALL, CSS_DOTS, CSS_SESAME, CSS_OVER, CSS_UNDER,
       CSS_TRANSPARENT,
-  CSS_JOINED,
+  CSS_JOINED, CSS_FLEX, CSS_AWAY, CSS_ALL_SMALL_CAPS,
 } CssWord;
 // What each says, where it isn't plain:
-//   DISPLAY        `flex`, `grid` and their kind are BLOCK, or INLINE_BLOCK in a line. TABLE_PART: a table's head, body, foot, columns
+//   DISPLAY        `flex` and `grid` are FLEX, or INLINE_BLOCK in a line. TABLE_PART: a table's head, body, foot, columns
 //   SIZE           a word (XX_SMALL to XXX_LARGE, SMALLER, LARGER) or a length above 0
+//   DECORATION     UNDERLINE, STRIKE, BOTH, OVER (a line above, or, where lines run down, to the right) or NONE
 //   VERTICAL       RAISED, LOWERED, BASELINE, TOP, MIDDLE, BOTTOM, or a length up from the line
 //   ALIGN          LEFT, RIGHT, CENTER, JUSTIFY, START, END
 //   LIST_STYLE     NONE, BULLET, CIRCLE, SQUARE, DECIMAL, ROMAN, UPPER_ROMAN, ALPHA, UPPER_ALPHA, or a TEXT to put there
 //   MARGIN_*       lengths; `auto` is 0 of the unit CSS_NUMBER, which is 0 to who doesn't ask and the middle to who does
-//   COLOR, BACKGROUND, BORDER_COLOR   RGB, or TRANSPARENT
+//   COLOR, BACKGROUND, COLOR_* (a border's)   RGB, or TRANSPARENT
+//   POSITION       AWAY: `absolute` or `fixed`, so that what is beside it in the text doesn't touch it; or NORMAL
 //   LEADING        a NUMBER of the size, a length, a percentage or NORMAL. WIDTH, HEIGHT: a length, a percentage or AUTO; MAX_*: or NONE. `vw`, `vh`: a percentage
 //   FLOAT, CLEAR   LEFT, RIGHT, NONE, and CLEAR also BOTH
 //   WRITING        VERTICAL_RL, VERTICAL_LR or NORMAL. ORIENTATION: UPRIGHT, SIDEWAYS or NORMAL. COMBINE: ALL or NONE. EMPHASIS: DOTS, SESAME or NONE
@@ -57,6 +59,7 @@ int32_t css_imports(AzaArena *arena, AzaStr css, AzaStr folder, const AzaStr **o
 typedef struct CssMemory CssMemory;
 CssMemory *css_memory_new(const ReadSheet *sheet, const ReadMarkup *m);
 void css_memory_free(CssMemory *memory);
+bool css_floats(const CssMemory *memory);                       // whether any rule of its sheet makes something stand at the side; what an element says itself isn't in it
 const CssDeclared *css_declared(CssMemory *memory, int32_t node);   // good until the next but 64 is asked for
 int32_t css_families(const ReadSheet *sheet, int32_t list, const AzaStr **out);   // in lower case, the first one first
 AzaStr css_text(const ReadSheet *sheet, int32_t text);

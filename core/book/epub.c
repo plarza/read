@@ -191,7 +191,9 @@ const ReadMarkup *read_epub_markup(const ReadEpub *book, int32_t part) {
   const ReadPart *p = &book->parts[part];
   AzaBuf bytes = {0};
   bool html = aza_same(p->type, AZA_STR("text/html")) || ends_in(p->path, (const char *const[]){"html", "htm", NULL});
-  const ReadMarkup *m = read_zip_file(book->zip, p->path, SIZE_MAX, &bytes, NULL) ? read_markup(aza_all(&bytes), book->names, html) : NULL;
+  // Where some of it is damaged, what comes before that still reads.
+  read_zip_file(book->zip, p->path, SIZE_MAX, &bytes, NULL);
+  const ReadMarkup *m = bytes.length ? read_markup(aza_all(&bytes), book->names, html) : NULL;
   aza_free(&bytes);
   return m;
 }

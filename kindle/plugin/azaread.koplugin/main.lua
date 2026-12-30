@@ -1,10 +1,11 @@
 --[[--
 aza Read for KOReader: the Read library on this device, and Read's records kept in step with it.
 
-`readsync` (Rust, beside this file) does the work: aza sign-in, the account's records and files,
-and CFI <-> XPointer. This side watches KOReader. Before a sync it writes what changed here to `outbox.json`;
-after one it applies `library.json`: places, highlights and bookmarks to the open book, places and finished
-marks to the others' settings, and Read's shelves to KOReader's collections.
+`readsync` (beside this file, from kindle/helper) does the work: aza sign-in, the account's records and files,
+and CFI <-> XPointer. Several may be asked for at once: each waits for the one before. This side watches
+KOReader. Before a sync it writes what changed here to `outbox.json`; after one it applies `library.json`:
+places, highlights and bookmarks to the open book, places and finished marks to the others' settings, and
+Read's shelves to KOReader's collections.
 
 @module koplugin.azaread
 --]]
@@ -158,7 +159,7 @@ function AzaRead:binary()
 end
 
 --- Runs `readsync` without blocking the screen, and calls back with its JSON answer.
-function AzaRead:run(args, callback, timeout)
+function AzaRead:run(args, callback)
     local out = STATE .. "/run-" .. args[1] .. ".json"
     os.remove(out)
     os.remove(out .. ".done")
@@ -177,7 +178,7 @@ function AzaRead:run(args, callback, timeout)
             local answer = read_json(out) or { error = "readsync stopped without answering" }
             os.remove(out .. ".done")
             callback(answer)
-        elseif os.time() - started > (timeout or 900) then
+        elseif os.time() - started > 1024 then
             callback({ error = "readsync took too long" })
         else
             UIManager:scheduleIn(1, poll)
@@ -256,7 +257,7 @@ function AzaRead:signIn()
                 else
                     UIManager:show(InfoMessage:new{ text = done.error or _("Not signed in") })
                 end
-            end, 660)
+            end)
         end)
     end)
 end
@@ -385,8 +386,12 @@ function AzaRead:collectOpen(entry)
         e.finished = { value = finished, time = now_ms() }
     end
     state.finished = finished
-    -- Highlights and bookmarks: each one new or changed since the last sync, and each one gone.
-    local seen = {}
+    -- Highlights and bookmarks: each one new or changed since the last sync, each one gone, and each one that
+    -- was sent and isn't in the library all the same.
+    local seen, held = {}, {}
+    for _, list in ipairs({ "highlights", "bookmarks" }) do
+        for _, r in ipairs(self.library.books[id][list] or {}) do held[r.id] = true end
+    end
     e.highlights = e.highlights or {}
     e.bookmarks = e.bookmarks or {}
     for _, item in ipairs(self.ui.annotation.annotations or {}) do
@@ -395,9 +400,14 @@ function AzaRead:collectOpen(entry)
         local sig = table.concat({ tostring(item.page), tostring(item.pos0), tostring(item.pos1),
             tostring(item.color), tostring(item.drawer), tostring(item.datetime_updated or item.datetime) }, "|")
         local known = state.known[item.aza_id]
-        if not known or known.sig ~= sig then
+        local again = known and known.sig == sig
+        if not again or not held[item.aza_id] then
             local changed = parse_datetime(item.datetime_updated or item.datetime) or now_ms()
-            if known and changed <= (known.changed or 0) then changed = now_ms() end
+            if again then
+                changed = known.changed
+            elseif known and changed <= (known.changed or 0) then
+                changed = now_ms()
+            end
             local made = parse_datetime(item.datetime) or changed
             local page = self.ui.rolling and doc:getPageFromXPointer(item.page) or item.page
             if item.drawer then

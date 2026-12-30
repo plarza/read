@@ -16,8 +16,8 @@ static uint64_t fnv(uint64_t h, AzaStr s) {
 // What the engine before this one called it, where it knew less: nothing for what it had no word for.
 static const char *old_word(int32_t property, CssWord word) {
   switch (word) {
-    case CSS_NONE: return "none";
-    case CSS_BLOCK: case CSS_TABLE: case CSS_TABLE_ROW: case CSS_TABLE_CELL: case CSS_TABLE_PART: case CSS_TABLE_CAPTION: return "block";
+    case CSS_NONE: case CSS_OVER: return "none";
+    case CSS_BLOCK: case CSS_FLEX: case CSS_TABLE: case CSS_TABLE_ROW: case CSS_TABLE_CELL: case CSS_TABLE_PART: case CSS_TABLE_CAPTION: return "block";
     case CSS_INLINE: case CSS_INLINE_BLOCK: case CSS_RUBY: case CSS_RUBY_TEXT: return "inline";
     case CSS_LIST_ITEM: return "listItem";
     case CSS_HIDDEN: return "hidden";
@@ -25,7 +25,7 @@ static const char *old_word(int32_t property, CssWord word) {
     case CSS_NORMAL: case CSS_LOWERCASE: case CSS_CAPITALIZE: case CSS_NOWRAP: return "normal";
     case CSS_BOLD: return "bold";
     case CSS_ITALIC: return "italic";
-    case CSS_SMALL_CAPS: return "smallCaps";
+    case CSS_SMALL_CAPS: case CSS_ALL_SMALL_CAPS: return "smallCaps";
     case CSS_UPPERCASE: return "uppercase";
     case CSS_UNDERLINE: return "underline";
     case CSS_STRIKE: return "strike";

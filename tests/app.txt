@@ -1,0 +1,51 @@
+# The main ways through the app, for scripts/app.sh. One step a line; what each does: hosts/checks.m.
+until The Lantern Road
+until Tide Tables
+until Harbour Notes
+tell a book opens where it begins, turns, and closes
+open The Lantern Road
+gone Tide Tables
+wait 1
+key right
+wait 1
+key left
+wait 1
+key esc
+key esc
+until Tide Tables
+wait 1
+tell a PDF opens
+open Harbour Notes
+gone Tide Tables
+wait 1
+key right
+wait 1
+do library
+until Tide Tables
+wait 1
+tell a search finds words inside books
+do find
+wait 1
+type quillon
+until The Lantern Road
+wait 1
+key esc
+key esc
+until Tide Tables
+wait 1
+tell an address of ours opens the app at the library
+link network-aza-read://library
+until Tide Tables
+wait 1
+tell the app is ended with a book open, and opens on its page
+open The Lantern Road
+gone Tide Tables
+wait 1
+key right
+wait 1
+again
+wait 1
+gone Tide Tables
+key esc
+key esc
+until Tide Tables

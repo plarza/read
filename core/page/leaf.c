@@ -1,12 +1,13 @@
 // A page of a chapter, or all of it as one tall column: drawn, and asked what is where. Lines know `x` along themselves and `y` from one to the next; here that
-// becomes a place on the screen: as it is, or, on a vertical page, down and to the left.
+// becomes a place on the screen: as it is, or, on a vertical page, down and to the left, or to the right.
 #include "set_inside.h"
 
 typedef struct {
   ReadLeaf leaf;
   const ReadSetting *s;                                         // held
   int32_t columns;
-  float x[2], y;                                                // each column's corner: where its lines start. Vertical: its right edge
+  float x[2], y;                                                // each column's corner: where its lines start. Vertical: its right edge, or its left if lines follow to the right
+  bool from_left;
 } Leaf;
 
 static const Leaf *leaf_of(const ReadLeaf *l) { return (const Leaf *)l; }
@@ -14,12 +15,20 @@ static const Leaf *leaf_of(const ReadLeaf *l) { return (const Leaf *)l; }
 // ---- from lines to the screen and back
 
 static ReadBox box_on(const Leaf *l, int32_t column, float x, float y, float w, float h) {
+  if (l->from_left) return (ReadBox){l->x[column] + y, l->y + x, h, w};
   return l->leaf.vertical ? (ReadBox){l->x[column] - y - h, l->y + x, h, w} : (ReadBox){l->x[column] + x, l->y + y, w, h};
+}
+
+// Something on a line: `up` and down from its baseline. Whichever way lines follow, the letters' heads are to the right.
+static ReadBox box_in(const Leaf *l, int32_t column, const ReadLine *line, float down, float x, float y, float w, float h) {
+  float base = line->y + down + line->top;
+  if (l->from_left) return (ReadBox){l->x[column] + line->y * 2 + down * 2 + line->height - base - y - h, l->y + x, h, w};
+  return box_on(l, column, x, base + y, w, h);
 }
 
 static void off(const Leaf *l, int32_t column, float px, float py, float *x, float *y) {
   *x = l->leaf.vertical ? py - l->y : px - l->x[column];
-  *y = l->leaf.vertical ? l->x[column] - px : py - l->y;
+  *y = l->from_left ? px - l->x[column] : l->leaf.vertical ? l->x[column] - px : py - l->y;
 }
 
 static int32_t column_number(const Leaf *l, int32_t column) { return l->leaf.page * (l->s->scroll ? 1 : l->s->geometry.columns > 1 ? 2 : 1) + column; }
@@ -107,9 +116,12 @@ static uint32_t ink_of(const ReadTextStyle *t, const ReadPaper *paper) {
   return apart(own, paper->page) >= 3 ? own : paper->ink;
 }
 
-// A ground the ink can be read on; otherwise the ink itself, very thin.
-static void ground_of(uint32_t ground, const ReadPaper *paper, uint32_t *color, float *alpha) {
-  bool good = apart(ground & 0xFFFFFF, paper->ink) >= 4.5f;
+// Whether the book itself writes there in a colour that can be read on it.
+static bool written_on(uint32_t ground, uint32_t written) { return written >> 24 && ground >> 24 == 0xFF && apart(ground & 0xFFFFFF, written & 0xFFFFFF) >= 3; }
+
+// A ground the ink can be read on, or the colour the book writes there in; otherwise the ink itself, very thin.
+static void ground_of(uint32_t ground, uint32_t written, const ReadPaper *paper, uint32_t *color, float *alpha) {
+  bool good = apart(ground & 0xFFFFFF, paper->ink) >= 4.5f || written_on(ground, written);
   *color = good ? ground & 0xFFFFFF : paper->ink;
   *alpha = good ? (float)(ground >> 24) / 255 : .08f;
 }
@@ -122,37 +134,59 @@ static void draw_plate(const Leaf *l, int32_t column, const SetPlate *p, const R
   if (p->ground >> 24) {
     uint32_t color;
     float alpha;
-    ground_of(p->ground, paper, &color, &alpha);
+    ground_of(p->ground, p->written, paper, &color, &alpha);
     to->box(to->context, r, 0, color, alpha);
   }
-  if (!p->edges) return;
-  uint32_t color = p->edge >> 24 && apart(p->edge & 0xFFFFFF, paper->page) >= 1.25f ? p->edge & 0xFFFFFF : paper->ink;
-  float alpha = p->edge >> 24 ? (float)(p->edge >> 24) / 255 : .3f, thick = p->thick > 0 ? p->thick : 1;
-  if (p->edges & 1) to->box(to->context, box_on(l, column, p->x, p->y, p->w, thick), 0, color, alpha);
-  if (p->edges & 4) to->box(to->context, box_on(l, column, p->x, p->y + p->h - thick, p->w, thick), 0, color, alpha);
-  if (p->edges & 8) to->box(to->context, box_on(l, column, p->x, p->y, thick, p->h), 0, color, alpha);
-  if (p->edges & 2) to->box(to->context, box_on(l, column, p->x + p->w - thick, p->y, thick, p->h), 0, color, alpha);
+  uint32_t faint = 0;
+  for (int32_t k = 0; k < 24; k += 8) faint |= (uint32_t)roundf((float)(paper->ink >> k & 0xFF) * .3f + (float)(paper->page >> k & 0xFF) * .7f) << k;
+  for (int32_t k = 0; k < 4; k++) {
+    if (!(p->edges & 1 << k)) continue;
+    // Not seen through, or there would be a dot wherever two of them cross.
+    uint32_t edge = p->edge[k], color = edge >> 24 && apart(edge & 0xFFFFFF, paper->page) >= 1.25f ? edge & 0xFFFFFF : edge >> 24 ? paper->ink : faint;
+    float alpha = edge >> 24 ? (float)(edge >> 24) / 255 : 1, thick = p->thick[k] > 0 ? p->thick[k] : 1;
+    ReadBox side = k == 0 ? box_on(l, column, p->x, p->y, p->w, thick) : k == 1 ? box_on(l, column, p->x + p->w - thick, p->y, thick, p->h)
+                 : k == 2 ? box_on(l, column, p->x, p->y + p->h - thick, p->w, thick) : box_on(l, column, p->x, p->y, thick, p->h);
+    to->box(to->context, side, 0, color, alpha);
+  }
+}
+
+// What a line is written on: the paper, or a dark ground of the book's that is kept because its words are written light. The ink is then whatever can be read there.
+static ReadPaper under_line(const ReadChapter *c, int32_t paragraph, const ReadPaper *paper) {
+  const ReadParagraph *p = &c->paragraphs[paragraph];
+  uint32_t ground = 0;
+  ReadSpan of = {0};
+  for (int32_t k = p->box; k >= 0 && !ground; k--) {
+    if (c->boxes[k].paragraphs.to <= paragraph) continue;
+    if (p->cell >= 0 && c->boxes[k].cell != p->cell && c->cells[p->cell].ground) break;   // it is round the table
+    ground = c->boxes[k].ground, of = c->boxes[k].paragraphs;
+  }
+  if (!ground && p->cell >= 0) ground = c->cells[p->cell].ground, of = c->cells[p->cell].paragraphs;
+  if (!ground || apart(ground & 0xFFFFFF, paper->ink) >= 4.5f || !written_on(ground, set_written(c, of))) return *paper;
+  ground &= 0xFFFFFF;
+  uint32_t ink = apart(0xFFFFFF, ground) >= apart(0, ground) ? 0xFFFFFF : 0;
+  return (ReadPaper){.page = ground, .ink = ink, .link = apart(paper->link, ground) >= 4.5f ? paper->link : ink, .dark = paper->dark};
 }
 
 // What is written on a line. `down`: for a table's head that stands there again.
-static void draw_line(const Leaf *l, int32_t column, int32_t number, float down, const SetLine *made, const ReadPainter *to, const ReadPaper *paper) {
+static void draw_line(const Leaf *l, int32_t column, int32_t number, float down, const SetLine *made, const ReadPainter *to, const ReadPaper *on) {
   const ReadSetting *s = l->s;
   const ReadLine *line = &s->lines[number];
   const ReadChapter *c = s->chapter;
-  float stretch = s->fits[number].stretch, base = line->y + down + line->top;
+  const ReadPaper own = c->box_count || c->cell_count ? under_line(c, line->paragraph, on) : *on, *paper = &own;
+  float stretch = s->fits[number].stretch;
   for (int32_t pass = 0; pass < 2; pass++) {
     for (int32_t k = 0; k < made->rule_count; k++) {
       const SetRule *rule = &made->rules[k];
       if (rule->ground != (pass == 0)) continue;
       const ReadTextStyle *style = &c->styles[rule->style];
-      ReadBox r = box_on(l, column, line->x + rule->box.x * stretch, base + rule->box.y, rule->box.w * stretch, rule->box.h);
+      ReadBox r = box_in(l, column, line, down, line->x + rule->box.x * stretch, rule->box.y, rule->box.w * stretch, rule->box.h);
       uint32_t color = ink_of(style, paper);
       float alpha = 1;
-      if (rule->ground) ground_of(style->ground, paper, &color, &alpha);
+      if (rule->ground) ground_of(style->ground, 0, paper, &color, &alpha);
       to->box(to->context, r, rule->ground ? 2 : 0, color, alpha);
     }
     if (pass) break;
-    ReadBox at = box_on(l, column, line->x, base, 0, 0);
+    ReadBox at = box_in(l, column, line, down, line->x, 0, 0, 0);
     for (int32_t k = 0; k < made->ink_count; k++) {
       const SetInk *ink = &made->inks[k];
       float x = at.x + (l->leaf.vertical ? ink->up : 0), y = at.y - (l->leaf.vertical ? 0 : ink->up);
@@ -162,7 +196,7 @@ static void draw_line(const Leaf *l, int32_t column, int32_t number, float down,
   for (int32_t k = 0; k < made->picture_count; k++) {
     const SetPicture *p = &made->pictures[k];
     const ReadPicture *picture = c->pictures[p->picture];
-    ReadBox r = box_on(l, column, line->x + p->box.x * stretch, base + p->box.y, p->box.w, p->box.h);
+    ReadBox r = box_in(l, column, line, down, line->x + p->box.x * stretch, p->box.y, p->box.w, p->box.h);
     if (picture->kind != READ_RULE) to->picture(to->context, picture, r, paper->dark ? .14f : 0);
     else if (l->leaf.vertical) to->box(to->context, (ReadBox){r.x + r.w / 2, r.y + r.h * .35f, 1, r.h * .3f}, 0, paper->ink, .3f);
     else to->box(to->context, (ReadBox){r.x + r.w * .35f, r.y + r.h / 2, r.w * .3f, 1}, 0, paper->ink, .3f);
@@ -170,7 +204,7 @@ static void draw_line(const Leaf *l, int32_t column, int32_t number, float down,
 }
 
 static ReadBox marked(const Leaf *l, int32_t column, const ReadLine *line, Piece piece, float over) {
-  return box_on(l, column, piece.from - over, line->y + line->top - line->ascent - over, piece.to - piece.from + over * 2, line->ascent + line->descent + over * 2);
+  return box_in(l, column, line, 0, piece.from - over, -line->ascent - over, piece.to - piece.from + over * 2, line->ascent + line->descent + over * 2);
 }
 
 static void draw(const ReadLeaf *leaf, const ReadPainter *to, const ReadPaper *paper, ReadBox seen, const ReadMark *marks, int32_t count) {
@@ -180,7 +214,7 @@ static void draw(const ReadLeaf *leaf, const ReadPainter *to, const ReadPaper *p
   for (int32_t column = 0; column < l->columns; column++) {
     float x, top, foot;
     // A line's marks and its raised letters reach a little past it.
-    off(l, column, leaf->vertical ? seen.x + seen.w : seen.x, seen.y, &x, &top);
+    off(l, column, leaf->vertical && !l->from_left ? seen.x + seen.w : seen.x, seen.y, &x, &top);
     foot = top + (leaf->vertical ? seen.w : seen.h) + 4;
     top -= 4;
     int32_t place = column_number(l, column);
@@ -363,7 +397,7 @@ static ReadBox caret(const ReadLeaf *leaf, int32_t at) {
     Hold h = {0};
     float x = caret_x(line, &s->fits[k], hold(&h, s, k), at);
     aza_snap_drop(h.made);
-    return box_on(l, column, x, line->y + line->top - line->ascent, 2, line->ascent + line->descent);
+    return box_in(l, column, line, 0, x, -line->ascent, 2, line->ascent + line->descent);
   }
   return (ReadBox){0};
 }
@@ -406,7 +440,7 @@ static int32_t picture_at(const ReadLeaf *leaf, float px, float py, const ReadPi
   for (int32_t i = 0; i < made->picture_count && found < 0; i++) {
     const SetPicture *p = &made->pictures[i];
     const ReadPicture *picture = s->chapter->pictures[p->picture];
-    ReadBox r = box_on(l, column, line->x + p->box.x * s->fits[k].stretch, line->y + line->top + p->box.y, p->box.w, p->box.h);
+    ReadBox r = box_in(l, column, line, 0, line->x + p->box.x * s->fits[k].stretch, p->box.y, p->box.w, p->box.h);
     if (picture->kind == READ_RULE || px < r.x || px > r.x + r.w || py < r.y || py > r.y + r.h) continue;
     found = p->picture;
     if (out) *out = picture;
@@ -431,9 +465,10 @@ const ReadLeaf *read_setting_leaf(const ReadSetting *s, int32_t page) {
   l->columns = s->pages[page].column_count;
   l->leaf = (ReadLeaf){.way = &way, .w = g->width, .h = g->height, .part = c->part, .page = page, .span = s->pages[page].span, .units = c->units, .length = c->length, .links = c->links, .link_count = c->link_count, .vertical = g->vertical};
   l->y = READ_EDGE;
+  l->from_left = g->vertical && c->from_left;
   // Of two columns the first is where reading starts.
-  bool back = g->columns > 1 && !s->scroll && (g->vertical || (c->paragraph_count && c->paragraphs[0].right_to_left));
-  for (int32_t k = 0; k < 2; k++) l->x[k] = read_column_x(g, back ? 1 - k : k) + (g->vertical ? g->column : 0);
+  bool back = g->columns > 1 && !s->scroll && ((g->vertical && !c->from_left) || (c->paragraph_count && c->paragraphs[0].right_to_left));
+  for (int32_t k = 0; k < 2; k++) l->x[k] = read_column_x(g, back ? 1 - k : k) + (g->vertical && !c->from_left ? g->column : 0);
   if (s->scroll) {
     float all = ceilf(s->height);
     if (g->vertical) {

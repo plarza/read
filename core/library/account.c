@@ -25,6 +25,8 @@ struct Account {
   AzaCancel *cancel;                                            // of everything
   AzaHttp *http;
   pthread_mutex_t connecting;                                   // one follows or lets go of the account at a time
+  pthread_mutex_t finishing;                                    // one answer of the aza app's is gone through at a time: a phone may give the same one twice
+  pthread_mutex_t items;                                        // the Keychain's go along with who is signed in
   AzaSignal *answered;
 
   // With the library's lock held:
@@ -35,6 +37,7 @@ struct Account {
   AzaClient *client, *pending;
   uint64_t turn;                                                // goes up with every sign-in and sign-out, so that an answer that comes late changes nothing
   AzaCancel *asking;                                            // the phone
+  bool leaving;                                                 // signed out, but for what is still being sent
   bool locked;                                                  // there may be an item that can't be read before the first unlock
   int8_t mine;                                                  // what was said of who answered: 1 yes, -1 no
 };
@@ -237,7 +240,7 @@ static void refresh(void *context) {
   Person now = {0};
   if (client && person_now(a, client, &now, NULL)) {
     hold(a);
-    bool other = a->client == client && a->state == READ_SIGNED_IN && !same_person(&now, &a->person);
+    bool other = a->client == client && a->state == READ_SIGNED_IN && !a->leaving && !same_person(&now, &a->person);
     if (other) keep_person(&now), become(a, READ_SIGNED_IN, &now);
     let(a);
     if (other) library_raise(a->l);
@@ -331,21 +334,31 @@ void account_woke(Account *a) {
 
 // ---- signing in
 
+static bool is_turn(Account *a, uint64_t turn) {
+  hold(a);
+  bool is = a->turn == turn;
+  let(a);
+  return is;
+}
+
 // Signed in only once the Keychain has it: a session that is gone at the next launch is worse than none.
 static bool keep(Account *a, AzaClient *client, Person *person, uint64_t turn) {
   AzaBuf saved = {0};
   KeychainError error = {0};
   save(client, &saved);
-  bool good = keychain_write(a->names.service, CLIENT, aza_all(&saved), &error);
+  pthread_mutex_lock(&a->items);
+  bool still = is_turn(a, turn), good = still && keychain_write(a->names.service, CLIENT, aza_all(&saved), &error);
   wipe(&saved);
   if (!good) {
-    fail(a, turn, error.message);
+    pthread_mutex_unlock(&a->items);
+    if (still) fail(a, turn, error.message);
     return false;
   }
   keychain_delete(a->names.service, PENDING, NULL);
   hold(a);
-  bool still = a->turn == turn;
+  still = a->turn == turn;
   if (still) {
+    a->leaving = false;
     keep_person(person);
     aza_client_drop(a->client);
     a->client = aza_client_hold(client);
@@ -356,9 +369,10 @@ static bool keep(Account *a, AzaClient *client, Person *person, uint64_t turn) {
     *person = (Person){0};
   }
   let(a);
+  if (!still) keychain_delete(a->names.service, CLIENT, NULL);  // called off meanwhile
+  pthread_mutex_unlock(&a->items);
   library_raise(a->l);
   if (still) aza_run(a->pool, connect, a);
-  else keychain_delete(a->names.service, CLIENT, NULL);         // signed out meanwhile
   return still;
 }
 
@@ -577,6 +591,7 @@ void read_sign_in_lost(ReadLibrary *l) {
 static void finish(void *context) {
   Step *s = context;
   Account *a = s->a;
+  pthread_mutex_lock(&a->finishing);
   AzaBuf data = {0}, app = {0}, identity = {0};
   hold(a);
   AzaClient *client = a->pending ? aza_client_hold(a->pending) : NULL;
@@ -584,7 +599,12 @@ static void finish(void *context) {
   AzaError error = {0};
   if (!client && keychain_read(a->names.service, PENDING, false, &data, NULL)) client = aza_client_load(aza_all(&data), NULL);
   if (client) aza_client_app(client, &app);
-  if (client && aza_same(aza_all(&app), aza_str(a->names.app))) {
+  bool ours = client && aza_same(aza_all(&app), aza_str(a->names.app));   // an answer nobody asked for changes nothing
+  hold(a);
+  ours = ours && a->turn == s->turn;                            // else it was called off, or the same answer came before
+  if (ours) s->turn = ++a->turn;
+  let(a);
+  if (ours) {
     Person person = {.name = text_of(NOBODY)};
     bool good = aza_client_receive(client, s->url, s->cancel, &error) && (aza_client_identity(client, &identity) || aza_fail(&error, AZA_FAILED, "No identity"));
     if (good) person.identity = text_of(identity.at);
@@ -592,6 +612,7 @@ static void finish(void *context) {
     else if (keep(a, client, &person, s->turn)) aza_run(a->pool, refresh, a);
     person_free(&person);
   }
+  pthread_mutex_unlock(&a->finishing);
   aza_client_drop(client);
   aza_free(&app);
   aza_free(&identity);
@@ -611,7 +632,7 @@ bool read_came_back(ReadLibrary *l, const char *url) {
   if (fragment < 0 || (fragment > 0 && rest.at[0] != '?') || !aza_starts(aza_from(rest, (size_t)fragment), AZA_STR("#aza="))) return false;
   hold(a);
   Step *s = AZA_NEW(Step);
-  *s = (Step){a, ++a->turn, aza_cancel_new(a->cancel), text_of(url)};   // who asked goes on being asked for: `finish` takes it up
+  *s = (Step){a, a->turn, aza_cancel_new(a->cancel), text_of(url)};   // who asked goes on being asked for: `finish` takes it up
   let(a);
   if (!aza_run(a->pool, finish, s)) step_free(s);
   return true;
@@ -633,19 +654,32 @@ void account_synced(Account *a, AzaSyncState state) {
   if (turned) library_raise(a->l), aza_run(a->pool, connect, a);
 }
 
+// Once it was asked for it's done, though the app is ended or the page is closed meanwhile. Only signing in again overtakes it.
 static void leave(void *context) {
-  Step *s = context;
-  Account *a = s->a;
-  read_library_flush(a->l, SEND_FOR);
+  Account *a = context;
+  // First what says that somebody is signed in: without it nothing else counts at the next launch.
   hold(a);
-  bool still = a->turn == s->turn;
+  if (a->leaving) pref_set_bytes(PROFILE, AZA_NONE), read_pref_turn(ANSWERED, true);
+  let(a);
+  read_library_flush(a->l, SEND_FOR);
+  pthread_mutex_lock(&a->items);
+  hold(a);
+  bool still = a->leaving, asks = a->asking;                    // asks: signing in again already
+  if (still) {
+    a->leaving = false;
+    aza_client_drop(a->client);
+    a->client = NULL;
+    a->l->following = false;                                    // at once, though its threads end below
+  }
+  if (still && (!asks || (a->state != READ_ASKING && a->state != READ_CONFIRMING))) {
+    if (a->person.picture) unlink(a->person.picture);
+    a->problem[0] = 0;
+    become(a, READ_NO_ACCOUNT, &(Person){0});
+  }
   let(a);
   if (still) {
-    // First what says that somebody is signed in: without it nothing else counts.
-    pref_set_bytes(PROFILE, AZA_NONE);
-    read_pref_turn(ANSWERED, true);
+    if (!asks) keychain_delete(a->names.service, PENDING, NULL);
     keychain_delete(a->names.service, CLIENT, NULL);
-    keychain_delete(a->names.service, PENDING, NULL);
     // The copy under the old name too, if it's this app's: signed out means gone.
     AzaBuf data = {0}, identity = {0};
     AzaClient *client = keychain_read(a->names.shared, CLIENT, true, &data, NULL) ? client_in(a, aza_all(&data), &identity) : NULL;
@@ -653,26 +687,22 @@ static void leave(void *context) {
     aza_client_drop(client);
     aza_free(&identity);
     wipe(&data);
-    hold(a);
-    if (a->person.picture) unlink(a->person.picture);
-    a->problem[0] = 0;
-    aza_client_drop(a->client);
-    a->client = NULL;
-    become(a, READ_NO_ACCOUNT, &(Person){0});
-    let(a);
-    library_raise(a->l);
-    connect(a);
   }
-  step_free(s);
+  pthread_mutex_unlock(&a->items);
+  if (!still) return;
+  library_raise(a->l);
+  connect(a);
 }
 
 void read_sign_out(ReadLibrary *l) {
   Account *a = l->account;
   if (!a->real) return;
   hold(a);
-  Step *s = new_step(a, NULL);
+  bool begun = a->leaving;
+  a->leaving = true;
+  if (!begun) a->turn++, forget_asking(a);
   let(a);
-  if (!aza_run(a->pool, leave, s)) step_free(s);
+  if (!begun) aza_run(a->pool, leave, a);
 }
 
 // ---- opening and closing
@@ -696,6 +726,8 @@ Account *account_new(ReadLibrary *l, const AccountNames *names) {
   a->http = aza_http_new("Read");
   a->answered = aza_signal_new();
   pthread_mutex_init(&a->connecting, NULL);
+  pthread_mutex_init(&a->finishing, NULL);
+  pthread_mutex_init(&a->items, NULL);
   return a;
 }
 
@@ -712,6 +744,8 @@ void account_free(Account *a) {
   aza_http_free(a->http);
   aza_signal_free(a->answered);
   pthread_mutex_destroy(&a->connecting);
+  pthread_mutex_destroy(&a->finishing);
+  pthread_mutex_destroy(&a->items);
   person_free(&a->person);
   free(a->approve);
   free(a);

@@ -229,6 +229,9 @@ static const struct { char name[21]; uint32_t rgb; } COLORS[] = {
   {"yellowgreen", 0x9acd32},
 };
 
+// The text's own colour, whatever it is; Word's name for it too.
+static bool own_color(AzaStr s) { return css_is(s, "currentcolor") || css_is(s, "windowtext"); }
+
 static double bound(double n, double most) { return n > 0 ? n < most ? n : most : 0; }
 static uint32_t byte_of(double n) { return (uint32_t)(bound(n, 255) + 0.5); }
 
@@ -326,8 +329,8 @@ WORDS(DISPLAYS, {"none", CSS_NONE}, {"block", CSS_BLOCK}, {"inline", CSS_INLINE}
       {"table-row", CSS_TABLE_ROW}, {"table-cell", CSS_TABLE_CELL}, {"table-row-group", CSS_TABLE_PART}, {"table-header-group", CSS_TABLE_PART},
       {"table-footer-group", CSS_TABLE_PART}, {"table-column", CSS_TABLE_PART}, {"table-column-group", CSS_TABLE_PART}, {"table-caption", CSS_TABLE_CAPTION}, {"ruby", CSS_RUBY},
       {"ruby-text", CSS_RUBY_TEXT}, {"ruby-base", CSS_INLINE}, {"ruby-base-container", CSS_INLINE}, {"ruby-text-container", CSS_INLINE}, {"inline-table", CSS_INLINE_BLOCK},
-      {"inline-flex", CSS_INLINE_BLOCK}, {"inline-grid", CSS_INLINE_BLOCK}, {"flex", CSS_BLOCK}, {"grid", CSS_BLOCK}, {"flow-root", CSS_BLOCK}, {"flow", CSS_BLOCK},
-      {"contents", CSS_INLINE}, {"run-in", CSS_INLINE}, {"compact", CSS_BLOCK}, {"-webkit-box", CSS_BLOCK}, {"-webkit-flex", CSS_BLOCK}, {"-webkit-inline-box", CSS_INLINE_BLOCK});
+      {"inline-flex", CSS_INLINE_BLOCK}, {"inline-grid", CSS_INLINE_BLOCK}, {"flex", CSS_FLEX}, {"grid", CSS_FLEX}, {"flow-root", CSS_BLOCK}, {"flow", CSS_BLOCK},
+      {"contents", CSS_INLINE}, {"run-in", CSS_INLINE}, {"compact", CSS_BLOCK}, {"-webkit-box", CSS_FLEX}, {"-webkit-flex", CSS_FLEX}, {"-webkit-inline-box", CSS_INLINE_BLOCK});
 WORDS(SEEN, {"visible", CSS_SHOWN}, {"hidden", CSS_HIDDEN}, {"collapse", CSS_HIDDEN});
 WORDS(SIZES, {"medium", CSS_MEDIUM}, {"small", CSS_SMALL}, {"smaller", CSS_SMALLER}, {"large", CSS_LARGE}, {"larger", CSS_LARGER}, {"x-small", CSS_X_SMALL},
       {"xx-small", CSS_XX_SMALL}, {"x-large", CSS_X_LARGE}, {"xx-large", CSS_XX_LARGE}, {"xxx-large", CSS_XXX_LARGE});
@@ -362,6 +365,7 @@ WORDS(BREAKS, {"auto", CSS_AUTO}, {"always", CSS_ALWAYS}, {"page", CSS_ALWAYS}, 
 WORDS(HYPHENS, {"auto", CSS_AUTO}, {"none", CSS_NONE}, {"manual", CSS_NORMAL});
 WORDS(EDGE_STYLES, {"none", CSS_NONE}, {"hidden", CSS_NONE}, {"solid", CSS_SHOWN}, {"dotted", CSS_SHOWN}, {"dashed", CSS_SHOWN}, {"double", CSS_SHOWN}, {"groove", CSS_SHOWN},
       {"ridge", CSS_SHOWN}, {"inset", CSS_SHOWN}, {"outset", CSS_SHOWN});
+WORDS(POSITIONS, {"static", CSS_NORMAL}, {"relative", CSS_NORMAL}, {"sticky", CSS_NORMAL}, {"absolute", CSS_AWAY}, {"fixed", CSS_AWAY});
 WORDS(EMPHASES, {"none", CSS_NONE}, {"filled", CSS_DOTS}, {"open", CSS_DOTS}, {"dot", CSS_DOTS}, {"circle", CSS_DOTS}, {"double-circle", CSS_DOTS}, {"triangle", CSS_DOTS},
       {"sesame", CSS_SESAME});
 
@@ -374,22 +378,22 @@ static const Property PROPERTIES[] = {
   {"background-color", ONE, CSS_BACKGROUND, 1, COLORED, NULL, "transparent"},
   {"border", EDGES, CSS_THICK, 4, 0, NULL, "none"},
   {"border-bottom", EDGES, CSS_THICK + 2, 1, 0, NULL, "none"},
-  {"border-bottom-color", EDGE_COLOR, CSS_BORDER_COLOR, 1, 0, NULL, NULL},
+  {"border-bottom-color", EDGE_COLOR, CSS_COLOR_BOTTOM, 1, 0, NULL, NULL},
   {"border-bottom-style", EDGE, CSS_EDGE + 2, 1, 0, EDGE_STYLES, "none"},
   {"border-bottom-width", EDGE, CSS_THICK + 2, 1, LENGTHS, NULL, "medium"},
   {"border-collapse", ONE, CSS_COLLAPSE, 1, 0, JOINS, "separate"},
-  {"border-color", EDGE_COLOR, CSS_BORDER_COLOR, 1, 0, NULL, NULL},
+  {"border-color", EDGE_COLOR, CSS_COLOR_TOP, 4, 0, NULL, NULL},
   {"border-left", EDGES, CSS_THICK + 3, 1, 0, NULL, "none"},
-  {"border-left-color", EDGE_COLOR, CSS_BORDER_COLOR, 1, 0, NULL, NULL},
+  {"border-left-color", EDGE_COLOR, CSS_COLOR_LEFT, 1, 0, NULL, NULL},
   {"border-left-style", EDGE, CSS_EDGE + 3, 1, 0, EDGE_STYLES, "none"},
   {"border-left-width", EDGE, CSS_THICK + 3, 1, LENGTHS, NULL, "medium"},
   {"border-right", EDGES, CSS_THICK + 1, 1, 0, NULL, "none"},
-  {"border-right-color", EDGE_COLOR, CSS_BORDER_COLOR, 1, 0, NULL, NULL},
+  {"border-right-color", EDGE_COLOR, CSS_COLOR_RIGHT, 1, 0, NULL, NULL},
   {"border-right-style", EDGE, CSS_EDGE + 1, 1, 0, EDGE_STYLES, "none"},
   {"border-right-width", EDGE, CSS_THICK + 1, 1, LENGTHS, NULL, "medium"},
   {"border-style", EDGE, CSS_EDGE, 4, 0, EDGE_STYLES, "none"},
   {"border-top", EDGES, CSS_THICK, 1, 0, NULL, "none"},
-  {"border-top-color", EDGE_COLOR, CSS_BORDER_COLOR, 1, 0, NULL, NULL},
+  {"border-top-color", EDGE_COLOR, CSS_COLOR_TOP, 1, 0, NULL, NULL},
   {"border-top-style", EDGE, CSS_EDGE, 1, 0, EDGE_STYLES, "none"},
   {"border-top-width", EDGE, CSS_THICK, 1, LENGTHS, NULL, "medium"},
   {"border-width", EDGE, CSS_THICK, 4, LENGTHS, NULL, "medium"},
@@ -434,6 +438,7 @@ static const Property PROPERTIES[] = {
   BREAK_AT("page-break-after", CSS_BREAK_AFTER),
   BREAK_AT("page-break-before", CSS_BREAK_BEFORE),
   BREAK_AT("page-break-inside", CSS_BREAK_INSIDE),
+  {"position", ONE, CSS_POSITION, 1, 0, POSITIONS, "static"},
   {"ruby-position", ONE, CSS_RUBY_POSITION, 1, 0, READINGS, "over"},
   {"text-align", ONE, CSS_ALIGN, 1, 0, ALIGNS, "start"},
   {"text-combine", ONE, CSS_COMBINE, 1, 0, COMBINES, "none"},
@@ -656,10 +661,10 @@ static void read_property(const Property *p, const Say *s, AzaStr value) {
       if (choice_of(value, p->words, &word)) say(s, p->first, word_value(word));
       else if (number_of(value, &n) == value.length) say(s, p->first, word_value(n >= 600 ? CSS_BOLD : CSS_NORMAL));
       return;
-    case VARIANT: say(s, p->first, word_value(holds(value, "small-caps") ? CSS_SMALL_CAPS : CSS_NORMAL)); return;
+    case VARIANT: say(s, p->first, word_value(holds(value, "all-small-caps") ? CSS_ALL_SMALL_CAPS : holds(value, "small-caps") ? CSS_SMALL_CAPS : CSS_NORMAL)); return;
     case DECORATION: {
       bool under = holds(value, "underline"), strike = holds(value, "line-through");
-      say(s, p->first, word_value(under && strike ? CSS_BOTH : under ? CSS_UNDERLINE : strike ? CSS_STRIKE : CSS_NONE));
+      say(s, p->first, word_value(under && strike ? CSS_BOTH : under ? CSS_UNDERLINE : strike ? CSS_STRIKE : holds(value, "overline") ? CSS_OVER : CSS_NONE));
       return;
     }
     case FAMILY: say_families(s, value); return;
@@ -687,14 +692,12 @@ static void read_property(const Property *p, const Say *s, AzaStr value) {
       say(s, p->first, *is);
       return;
     case EDGE_COLOR:
-      if (next_piece(&rest, &piece) && color_of(piece.text, is)) say(s, p->first, *is);
-      return;
     case EDGE: {
       // One to four, as for a margin.
       int32_t count = 0;
       while (next_piece(&rest, &piece)) {
         if (count == p->count) return;
-        if (p->words ? !choice_of(piece.text, p->words, &word) : !thickness_of(piece.text, &is[count])) return;
+        if (p->how == EDGE_COLOR ? !color_of(piece.text, &is[count]) && !own_color(piece.text) : p->words ? !choice_of(piece.text, p->words, &word) : !thickness_of(piece.text, &is[count])) return;
         if (p->words) is[count] = word_value(word);
         count++;
       }
@@ -705,10 +708,12 @@ static void read_property(const Property *p, const Say *s, AzaStr value) {
       CssValue thick = length_value(3, CSS_PIXEL), style = word_value(CSS_NONE), color = {0};
       while (next_piece(&rest, &piece)) {
         if (choice_of(piece.text, EDGE_STYLES, &word)) style = word_value(word);
-        else if (!thickness_of(piece.text, &thick) && !color_of(piece.text, &color) && !css_is(piece.text, "currentcolor") && piece.mark != '(') return;
+        else if (!thickness_of(piece.text, &thick) && !color_of(piece.text, &color) && !own_color(piece.text) && piece.mark != '(') return;
       }
-      for (int32_t side = 0; side < p->count; side++) say(s, p->first + side, thick), say(s, p->first + side + CSS_EDGE - CSS_THICK, style);
-      if (style.word == CSS_SHOWN) say(s, CSS_BORDER_COLOR, color);
+      for (int32_t side = 0; side < p->count; side++) {
+        say(s, p->first + side, thick), say(s, p->first + side + CSS_EDGE - CSS_THICK, style);
+        if (style.word == CSS_SHOWN) say(s, p->first + side + CSS_COLOR_TOP - CSS_THICK, color);
+      }
       return;
     }
     case EMPHASIS: {

@@ -268,6 +268,12 @@ static void what_goes_wrong_is_said(void) {
   char code[32];
   snprintf(code, sizeof code, "code %d", posts + 1);
   UNTIL(shows(l, NULL, "", code));
+  // An answer nobody asked for here changes nothing: it goes on being asked.
+  CHECK(read_came_back(l, "https://" APP "/aza#aza=stale"));
+  aza_sleep(NULL, 64);
+  relay.gives_up = true;
+  snprintf(code, sizeof code, "code %d", posts + 2);
+  UNTIL(shows(l, NULL, "", code));
   read_sign_in_end(l);
   CHECK(state_of(l) == READ_NO_ACCOUNT && shows(l, NULL, "", NULL));
   read_library_close(l);
@@ -330,6 +336,7 @@ static void a_mac_signs_in_by_its_code(void) {
   // What's done last is sent before it signs out.
   read_add_shelf(l, "Last thing", NULL, id);
   read_sign_out(l);
+  read_sign_in_end(l);                                          // the page it was asked for on is closed
   UNTIL(state_of(l) == READ_NO_ACCOUNT);
   UNTIL(!has_item(service, "client"));
   AzaBuf kept = {0};
@@ -352,10 +359,10 @@ static void a_phone_signs_in_though_it_was_ended_meanwhile(void) {
   read_library_close(l);
   l = open_library("phone", true);
   CHECK(state_of(l) == READ_NO_ACCOUNT);
-  CHECK(read_came_back(l, said.at));
+  CHECK(read_came_back(l, said.at) && read_came_back(l, said.at));   // the system may give an address twice
   UNTIL(state_of(l) == READ_SIGNED_IN && shows(l, "Mira Osei", NULL, NULL));
   UNTIL(has_shelf(l, "Last thing") && has_shelf(l, "Before the account"));
-  CHECK(!has_item(service, "pending"));
+  CHECK(!has_item(service, "pending") && has_item(service, "client"));
   read_library_close(l);
 }
 

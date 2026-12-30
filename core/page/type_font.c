@@ -322,6 +322,21 @@ const Cover *type_cover_of(int32_t font, const Language *language) {
   return c;
 }
 
+// What Core Text finds isn't the best there is: for Korean a face of one weight only, even for bold, and for Mongolian a Chinese one, whose letters don't join.
+static CTFontRef better(CTFontRef own, CTFontRef found, uint16_t unit) {
+  CFStringRef name = NULL;
+  if (unit >= 0x1800 && unit <= 0x18AF) name = CFSTR("NotoSansMongolian");
+  if (unit >= 0xAC00 && unit <= 0xD7A3 && CTFontGetSymbolicTraits(own) & kCTFontTraitBold && !(CTFontGetSymbolicTraits(found) & kCTFontTraitBold)) name = CFSTR("AppleSDGothicNeo-Bold");
+  CTFontRef other = name ? CTFontCreateWithName(name, CTFontGetSize(own), NULL) : NULL;
+  CGGlyph glyph = 0;
+  if (other && CTFontGetGlyphsForCharacters(other, &unit, &glyph, 1)) {
+    CFRelease(found);
+    return other;
+  }
+  if (other) CFRelease(other);
+  return found;
+}
+
 static int32_t asked(const Cover *c, const uint16_t *units, int32_t n) {   // Core Text's choice
   const Font *f = type_font_at(c->font);
   if (f->spec.base != BASE_FOUND && f->first != c->font) {
@@ -333,6 +348,7 @@ static int32_t asked(const Cover *c, const uint16_t *units, int32_t n) {   // Co
   CTFontRef found = CTFontCreateForStringWithLanguage(own, string, CFRangeMake(0, n), c->language->name);
   CFRelease(string);
   if (!found) return c->font;
+  found = better(own, found, units[0]);
   int32_t number = found == own || CFEqual(found, own) ? c->font : type_font_number(found);
   CFRelease(found);
   return number;

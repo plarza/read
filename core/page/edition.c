@@ -11,16 +11,14 @@
 
 enum {
   MOST = 1 << 24,                                               // units held, at some six bytes each. Past that the chapters farthest from the reader go, and are set again if they are come to
-  LONG = 1 << 18,                                               // units that take longer than a frame
-  ROUND = 1 << 15,                                              // and how many are set round a place first
   NEAR = 2,                                                     // but never those so near
   WORKERS = 16,
 };
 
 typedef struct {
   const ReadSetting *set;
-  const ReadChapter *text;                                      // from an edition of the same look, or made for `round`: only its lines are to be made
-  const ReadSetting *round;                                     // the pages somebody was shown before all of it was there: it will have the same ones
+  const ReadChapter *text;                                      // from an edition of the same look, or made for `some`: only its lines are to be made
+  const ReadSetting *some;                                      // the section somebody was shown before all of it was there: it has the same pages
   bool bad, taken;
 } Slot;
 struct ReadEdition {
@@ -41,7 +39,7 @@ static void end_edition(void *snap) {
   for (int32_t k = 0; k < e->count; k++) {
     aza_snap_drop(e->slots[k].set);
     aza_snap_drop(e->slots[k].text);
-    aza_snap_drop(e->slots[k].round);
+    aza_snap_drop(e->slots[k].some);
   }
   free(e->slots);
   aza_snap_drop(e->type);
@@ -91,8 +89,8 @@ static void lighten(ReadEdition *e, const void **gone, int32_t *count, int32_t m
     e->weight -= slot->set ? read_setting_chapter(slot->set)->length : slot->text->length;
     gone[(*count)++] = slot->set;
     gone[(*count)++] = slot->text;
-    gone[(*count)++] = slot->round;
-    slot->round = NULL;
+    gone[(*count)++] = slot->some;
+    slot->some = NULL;
     slot->set = NULL;
     slot->text = NULL;
   }
@@ -121,45 +119,38 @@ static const ReadChapter *text_of(ReadEdition *e, int32_t part, bool keep) {
 // Sets one, unless `quiet` and the edition is stopped meanwhile. Held, or NULL.
 static const ReadSetting *make(ReadEdition *e, int32_t part, bool quiet) {
   Slot *slot = &e->slots[part];
-  for (;;) {
-    os_unfair_lock_lock(&e->lock);
-    const ReadSetting *set = aza_snap_hold(slot->set), *round = aza_snap_hold(slot->round);
-    os_unfair_lock_unlock(&e->lock);
-    const ReadChapter *text = set ? NULL : text_of(e, part, false);
-    if (!text) {
-      aza_snap_drop(round);
-      return set;
-    }
-    set = set_part(e->type, text, &e->geometry, e->scroll,
-                   &(SetOnly){.paragraphs = {0, text->paragraph_count}, .starts = round ? round->starts : NULL, .start_count = round ? round->start_count : 0, .stop = quiet ? &e->stopped : NULL});
-    aza_snap_drop(text);
-    if (!set) {
-      aza_snap_drop(round);
-      return NULL;
-    }
-    const void *gone[64];
-    int32_t count = 0;
-    os_unfair_lock_lock(&e->lock);
-    // Other pages were shown meanwhile, which this one doesn't have: once more.
-    bool again = !slot->set && slot->round != round;
-    if (again || slot->set) {
-      // Made twice at once, the first stays: two would be two different pages.
-      gone[count++] = set;
-      set = aza_snap_hold(slot->set);
-    } else {
-      slot->set = aza_snap_hold(set);
-      if (slot->text) gone[count++] = slot->text;
-      else e->weight += read_setting_chapter(set)->length;
-      gone[count++] = slot->round;
-      slot->text = NULL;
-      slot->round = NULL;
-      lighten(e, gone, &count, 64);
-    }
-    os_unfair_lock_unlock(&e->lock);
-    for (int32_t k = 0; k < count; k++) aza_snap_drop(gone[k]);
-    aza_snap_drop(round);
-    if (!again) return set;
+  os_unfair_lock_lock(&e->lock);
+  const ReadSetting *set = aza_snap_hold(slot->set);
+  os_unfair_lock_unlock(&e->lock);
+  const ReadChapter *text = set ? NULL : text_of(e, part, false);
+  if (!text) return set;
+  set = set_part(e->type, text, &e->geometry, e->scroll, &(SetOnly){.paragraphs = {0, text->paragraph_count}, .stop = quiet ? &e->stopped : NULL});
+  aza_snap_drop(text);
+  if (!set) return NULL;
+  const void *gone[64];
+  int32_t count = 0;
+  os_unfair_lock_lock(&e->lock);
+  if (slot->set) {
+    // Made twice at once, the first stays.
+    gone[count++] = set;
+    set = aza_snap_hold(slot->set);
+  } else {
+    slot->set = aza_snap_hold(set);
+    if (slot->text) gone[count++] = slot->text;
+    else e->weight += read_setting_chapter(set)->length;
+    gone[count++] = slot->some;
+    slot->text = NULL;
+    slot->some = NULL;
+    lighten(e, gone, &count, 64);
   }
+  os_unfair_lock_unlock(&e->lock);
+  for (int32_t k = 0; k < count; k++) aza_snap_drop(gone[k]);
+  return set;
+}
+
+static bool holds(const ReadSetting *some, int32_t at) {
+  int32_t p = some ? read_chapter_paragraph(some->chapter, at) : -1;
+  return some && read_span_has(some->paragraphs, p);
 }
 
 const ReadSetting *read_edition_at(const ReadEdition *edition, int32_t part, int32_t at) {
@@ -167,33 +158,28 @@ const ReadSetting *read_edition_at(const ReadEdition *edition, int32_t part, int
   if (part < 0 || part >= e->count) return NULL;
   Slot *slot = &e->slots[part];
   os_unfair_lock_lock(&e->lock);
-  const ReadSetting *found = aza_snap_hold(slot->set);
-  if (!found && slot->round && at >= slot->round->starts[0] && at < slot->round->starts[slot->round->start_count - 1]) found = aza_snap_hold(slot->round);
+  const ReadSetting *found = aza_snap_hold(slot->set ? slot->set : holds(slot->some, at) ? slot->some : NULL), *gone = NULL;
   os_unfair_lock_unlock(&e->lock);
   if (found) return found;
   const ReadChapter *text = e->scroll ? NULL : text_of(e, part, true);
-  if (!text || text->length < LONG) {
+  ReadSpan section = text ? set_section(text, at) : (ReadSpan){0, 0};
+  if (!text || read_span_length(section) == text->paragraph_count) {
     aza_snap_drop(text);
     return make(e, part, false);
   }
-  const ReadSetting *round = set_part(e->type, text, &e->geometry, false, &(SetOnly){.paragraphs = set_round(text, at, ROUND), .part = true}), *gone = NULL;
+  const ReadSetting *some = set_part(e->type, text, &e->geometry, false, &(SetOnly){.paragraphs = section, .part = true});
   aza_snap_drop(text);
-  // One paragraph longer than all that: there is nothing to be shown before the rest.
-  if (round->start_count < 2 || at < round->starts[0] || (at >= round->starts[round->start_count - 1] && round->starts[round->start_count - 1] < read_setting_chapter(round)->length)) {
-    aza_snap_drop(round);
-    return make(e, part, false);
-  }
   os_unfair_lock_lock(&e->lock);
   if (slot->set) {
-    gone = round;
-    round = aza_snap_hold(slot->set);
+    gone = some;
+    some = aza_snap_hold(slot->set);
   } else {
-    gone = slot->round;
-    slot->round = aza_snap_hold(round);
+    gone = slot->some;
+    slot->some = aza_snap_hold(some);
   }
   os_unfair_lock_unlock(&e->lock);
   aza_snap_drop(gone);
-  return round;
+  return some;
 }
 
 const ReadSetting *read_edition_part(const ReadEdition *e, int32_t part) { return part >= 0 && part < e->count ? make(own(e), part, false) : NULL; }

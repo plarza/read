@@ -113,10 +113,11 @@ static void begin(Maker *b) {
   if (!b->is_open) {
     b->is_open = true;
     b->only_marker = b->has_text = b->ink = false;
-    b->p = (ReadParagraph){.span = {b->length, b->length}, .cell = b->cell, .beside = b->beside, .plain = true, .aside = b->aside, .clear = b->clear};
+    b->p = (ReadParagraph){.span = {b->length, b->length}, .cell = make_cell(b), .beside = b->beside, .plain = true, .aside = b->aside, .clear = b->clear};
     b->clear = 0;
-    b->p.page_before = b->page && b->cell < 0 && b->beside < 0 && b->paragraphs.count > 0;
-    if (b->cell < 0 && b->beside < 0) b->page = false;
+    b->apart = 0;
+    b->p.page_before = b->page && b->p.cell < 0 && b->paragraphs.count > 0;
+    if (b->p.cell < 0) b->page = false;
     // Something in a table that is in none of its cells: that's no table.
     if (b->t.on && b->t.any && b->cell < 0) b->t.broken = true;
     settle(b);
@@ -148,8 +149,11 @@ void make_finish(Maker *b) {
   b->p.span.to = b->length;
   if (!b->p.right_to_left) b->p.right_to_left = starts_from_right(b->units + b->p.span.from, b->length - b->p.span.from);
   bool rtl = b->p.right_to_left;
+  // A line that hangs, in verse, a play or a list by hand, ends where the book ends it; and a column as narrow as a float's would be full of holes.
+  bool ragged = b->align == CSS_LEFT && !rtl && b->p.first < 0 && !b->p.marker;
+  if (ragged) b->p.hyphens = false;
   b->p.align = b->align == CSS_CENTER ? READ_CENTER : b->align == CSS_END || b->align == (rtl ? CSS_LEFT : CSS_RIGHT) ? READ_END
-             : b->p.heading || b->p.pre || !b->look->justify || b->cell >= 0 ? READ_START : READ_JUSTIFIED;
+             : b->p.heading || b->p.pre || !b->look->justify || b->p.cell >= 0 || b->beside >= 0 || ragged ? READ_START : READ_JUSTIFIED;
   AZA_PUSH(&b->paragraphs, b->p);
 }
 
@@ -271,11 +275,21 @@ static void add_changed(Maker *b, int32_t node, int32_t dom, int32_t count, CssW
   if (own != few) free(own);
 }
 
+// Room between what the book has side by side without a space, but far from each other: its page numbers in the margin, boxes in a row.
+static void keep_apart(Maker *b, Context *c) {
+  uint8_t how = b->apart;
+  b->apart = 0;
+  if (!how || !b->is_open || !b->has_text || read_blank(b->units[b->length - 1])) return;
+  if (how == 1) make_put(b, u" ", 1, c, false);
+  else make_put(b, u" \u2003 ", 3, c, false);
+}
+
 // Sets a text node's units from `at` on, which isn't a blank, as far as they go without two blanks side by side. How many.
 static int32_t flow(Maker *b, int32_t node, int32_t at, int32_t most, Context *c) {
   int32_t style = number(b, c);
   begin(b);
   put_space(b);
+  keep_apart(b, c);
   make_room(b, most + 8);
   const uint16_t *from = b->m->units + b->m->nodes[node].start + at;
   set(b, style);
@@ -298,6 +312,7 @@ static void copy_as_is(Maker *b, int32_t node, int32_t at, int32_t count, Contex
   int32_t style = number(b, c);
   begin(b);
   put_space(b);
+  keep_apart(b, c);
   make_room(b, count);
   const uint16_t *from = b->m->units + b->m->nodes[node].start + at;
   uint16_t *to = b->units + b->length;
@@ -370,10 +385,10 @@ void make_put_picture(Maker *b, const ReadPicture *picture, ReadAsked asked, Con
 
 // ---- floats, and large first letters
 
-void make_begin_float(Maker *b, bool right, float wide, float size) {
+void make_begin_float(Maker *b, bool right, float wide, float size, const Context *in) {
   make_finish(b);
   b->beside = (int32_t)b->floats.count;
-  AZA_PUSH(&b->floats, ((ReadFloat){.paragraphs = {(int32_t)b->paragraphs.count, 0}, .wide = wide, .points = size, .right = right}));
+  AZA_PUSH(&b->floats, ((ReadFloat){.paragraphs = {(int32_t)b->paragraphs.count, 0}, .wide = wide, .points = size, .right = right, .cell = make_cell(b), .box = b->box, .inset = {read_most(0, in->left), read_most(0, in->right)}}));
   b->set_aside = b->gap;
   b->gap = 0;
 }
@@ -382,6 +397,8 @@ void make_end_float(Maker *b) {
   make_finish(b);
   ReadFloat *f = &b->floats.items[b->beside];
   f->at = f->paragraphs.to = (int32_t)b->paragraphs.count;
+  f->from = b->length;
+  f->inside = b->p.cap;
   if (f->paragraphs.from == f->paragraphs.to) b->floats.count--;
   b->beside = -1;
   b->gap = b->set_aside;
@@ -406,10 +423,12 @@ static int32_t put_first_letter(Maker *b, int32_t node, int32_t at, int32_t most
   large.style = -1;
   large.text.size = size;
   if (size <= b->look->size * 1.5f || b->is_open || b->beside >= 0 || b->cell >= 0 || b->vertical) return flow(b, node, at, n, &large);
-  make_begin_float(b, false, 0, 0);
+  make_begin_float(b, false, 0, 0, c);
   n = flow(b, node, at, n, &large);
   make_finish(b);
-  b->paragraphs.items[b->paragraphs.count - 1].cap = true;
+  ReadParagraph *cap = &b->paragraphs.items[b->paragraphs.count - 1];
+  cap->cap = true;
+  cap->left = cap->right = cap->first = 0;                      // its float is where the paragraph is
   make_end_float(b);
   return n;
 }
