@@ -2,7 +2,7 @@
 #pragma once
 #include "app.h"
 
-enum { H_TAB = H_PANEL, H_LINE, H_MARKED, H_MARK_TINT, H_MARK_AWAY, H_FIELD, H_FIELD_CLEAR, H_MATCH, H_LAYOUT, H_PAPER, H_FACE, H_LETTER, H_AMOUNT, H_TURN, H_BODY };
+enum { H_TAB = H_PANEL, H_LINE, H_MARKED, H_MARK_TINT, H_MARK_AWAY, H_FIELD, H_FIELD_CLEAR, H_MATCH, H_MOMENT, H_LAYOUT, H_PAPER, H_FACE, H_LETTER, H_AMOUNT, H_TURN, H_BODY };
 
 uint64_t book_number(void);                                       // which one is open: a number of its own, where a pointer may be another's by now
 void go_and_read(void);                                         // something was chosen: the panel goes, and the page is there to be read

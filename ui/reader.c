@@ -336,21 +336,21 @@ static float bar_middle(void) { return on.wide ? 28 : maxf(on.top + 21, 32); }
 static void bar_draw(float in) {
   if (in < .004f) return;
   float y = bar_middle() - (1 - in) * (bar_middle() + 40), x = on.wide ? 78 : on.left + 14, end = on.w - on.right - 14 - panel_covers();
-  Rect back = {x, y - 22, 44, 44}, tools = {end - 184, y - 22, 184, 44};
+  Rect back = {x, y - 22, 44, 44}, tools = {end - 140, y - 22, 140, 44};
   az_behind((Rect){back.x - 24, back.y - 24, 92, 92});
   pane(back, 22, .35f);
   tool(back, AZ_LEFT, 18, "Library", H_CLOSE, ink(.92f));
   if (!here.r) return;
   pane(tools, 22, .35f);
   static const struct { AzIcon icon; float size; const char *name; int what; Panel panel; } all[] = {
-      {AZ_QUEUE, 18, "Contents", H_CONTENTS, PANEL_CONTENTS}, {AZ_SEARCH, 17, "Search", H_FIND, PANEL_FIND}, {AZ_TYPE, 21, "Appearance", H_LOOK, PANEL_LOOK}};
-  for (int i = 0; i < 3; i++) {
+      {AZ_QUEUE, 18, "Contents", H_CONTENTS, PANEL_CONTENTS}, {AZ_SEARCH, 17, "Search", H_FIND, PANEL_FIND}};
+  for (int i = 0; i < 2; i++) {                                // how it is set isn't asked: it is right, and two fingers make it larger
     Rect r = {tools.x + 4 + i * 44, tools.y, 44, 44};
     if (panel_now() == all[i].panel) az_fill((Rect){r.x + 4, r.y + 4, 36, 36}, 18, ink(.12f));
     tool(r, all[i].icon, all[i].size, all[i].name, all[i].what, ink(.92f));
   }
   bool has = here.now.bookmarked;
-  tool((Rect){tools.x + 136, tools.y, 44, 44}, has ? AZ_BOOKMARKED : AZ_BOOKMARK, 18, has ? "Remove bookmark" : "Bookmark this page", H_BOOKMARK, has ? role(ACCENT) : ink(.92f));
+  tool((Rect){tools.x + 92, tools.y, 44, 44}, has ? AZ_BOOKMARKED : AZ_BOOKMARK, 18, has ? "Remove bookmark" : "Bookmark this page", H_BOOKMARK, has ? role(ACCENT) : ink(.92f));
   if (!on.wide || on.w < 640) return;
   float most = minf(300, 2 * minf(on.w / 2 - back.x - 60, tools.x - on.w / 2 - 16)), m = on.w / 2;
   if (most < 80) return;

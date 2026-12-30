@@ -29,8 +29,14 @@ static void moved(void *context, const char *book) {
   (void)context, app_tell(^{ ui_book_moved(book); });
 }
 
+#ifdef READ_NEXT
+static void came(void *context, const char *id, const AzaError *error) { (void)context, (void)id, (void)error; }
+#endif
 void app_begin(bool phone) {
   NSString *own = app_setting(@"READ_LIBRARY"), *name = @"network.aza.read";
+#ifdef READ_NEXT
+  name = @"network.aza.read.next";                            // the prototype: books of its own, and never an account
+#endif
   bool thrown = [app_setting(@"READ_TESTING") isEqual:@"1"] || [NSProcessInfo.processInfo.arguments containsObject:@"-uiTesting"];
   app_testing = own || thrown;
   if (thrown && !own) own = [NSTemporaryDirectory() stringByAppendingFormat:@"read-testing-%d", getpid()];
@@ -50,11 +56,21 @@ void app_begin(bool phone) {
     static ReadLibraryOptions o;
     o = (ReadLibraryOptions){.folder = strdup(folder.fileSystemRepresentation),
                              .caches = strdup(caches.fileSystemRepresentation),
+#ifdef READ_NEXT
+                             .testing = true,
+#else
                              .testing = app_testing,
+#endif
                              .phone = phone,
                              .changed = changed,
                              .moved = moved};
     app_library = read_library_open(&o);
+#ifdef READ_NEXT
+    const ReadShelves *s = read_library(app_library);
+    if (!s->count)
+      for (NSString *f in [NSBundle.mainBundle pathsForResourcesOfType:@"epub" inDirectory:nil]) read_add(app_library, strdup(f.fileSystemRepresentation), came, NULL);
+    aza_snap_drop(s);
+#endif
     az_tell("library");
   });
   // Then the interface, and a frame that nobody sees: it asks for its covers and sets its page while the system still makes a window.
@@ -100,7 +116,9 @@ AzView *app_view(bool dark) {
   dispatch_group_wait(ready, DISPATCH_TIME_FOREVER);
   az_lock();
   if (dark != was_dark) ui_dark(dark);
+#ifndef READ_NEXT
   if (!app_testing) ui_welcome();
+#endif
   az_unlock();
   return app_shown = [[AzView alloc] initWithApp:app_ways gpu:the_gpu device:the_device];
 }

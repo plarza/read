@@ -1,8 +1,9 @@
 // Search: titles and authors in the frame the letter is typed in, then the words inside every book, each book with what was found in it. With nothing typed yet it is
 // every book, the one read last first.
 #include "shelf.h"
+#include "remember.h"
 
-static const char ID[] = "library.search", HINT[] = "Titles, authors and words inside";
+static const char ID[] = "library.search", HINT[] = "A title, or what you remember";
 static AzSheet sheet;
 static bool open_;                                            // the field is in use; what was found covers the library once something is typed, on a phone at once
 static char query[256];
@@ -14,11 +15,13 @@ static const ReadFound *found;                                // held: the last 
 static _Atomic uint64_t asked;
 static bool answered;
 
-typedef enum { HEAD, BOOK, GROUP, HIT, NOTE } RowKind;
+typedef enum { HEAD, BOOK, GROUP, HIT, NOTE, MOMENT } RowKind;
 typedef struct { RowKind kind; int32_t n, count; float y; } Row;   // n: a book of `mine`, or a hit; count: a group's hits
 static Row *rows;
 static int row_n, row_room;
 static float rows_end;
+static const Moment *recalled[3];                             // what was meant, if it was a moment and not a name
+static int recalled_n;
 static bool stale;                                            // the rows are of what was there before
 
 bool search_on(void) { return open_; }
@@ -100,6 +103,11 @@ static void lay_out(void) {
   if (!stale && w == width()) return;
   stale = false, w = width();
   row_n = 0, rows_end = 0;
+  recalled_n = 0;
+  const Moment *likely[3];
+  for (int i = 0, n = any_words() ? remember(query, NULL, likely, 3) : 0; i < n; i++)
+    if (moment_here(likely[i])) recalled[recalled_n++] = likely[i];
+  for (int i = 0; i < recalled_n; i++) add(MOMENT, i, 0, moment_draw(recalled[i], recalled[i]->book, (Rect){0, 0, width() - 24, 0}, 0, 0, false, 1, false) + 12);
   if (books.count) add(HEAD, any_words(), 0, HEAD_ROW);
   for (int i = 0; i < books.count; i++) add(BOOK, books.at[i], 0, BOOK_ROW);
   int group_n = 0;
@@ -116,13 +124,16 @@ static void lay_out(void) {
     for (int i = 0; i < groups[g].count; i++) add(HIT, groups[g].from + i, i, hit_row());
   }
   free(groups);
-  if (any_words() && ((!row_n && answered) || mine->indexing)) add(NOTE, row_n == 0, 0, NOTE_ROW);
+  int spaces = 0;
+  for (const char *c = query; *c; c++) spaces += *c == ' ';
+  if (any_words() && spaces < 3 && ((!row_n && answered) || mine->indexing)) add(NOTE, row_n == 0, 0, NOTE_ROW);
   if (keyed >= row_n) keyed = -1;
 }
 static float row_high(int i) { return (i + 1 < row_n ? rows[i + 1].y : rows_end) - rows[i].y; }
 static bool can_open(int i) { return i >= 0 && i < row_n && rows[i].kind != HEAD && rows[i].kind != NOTE; }
 static const ReadBook *book_at(int i) {
   if (stale || !can_open(i)) return NULL;                     // the rows are of another snapshot until they are laid out again
+  if (rows[i].kind == MOMENT) return NULL;
   return rows[i].kind == HIT ? read_book(mine, found->in->books[found->hits[rows[i].n].book].id) : mine->books + rows[i].n;
 }
 
@@ -196,6 +207,10 @@ void search_draw(float whole) {
     const Row *r = rows + i;
     float y = r->y + y0 + below(i - first), high = row_high(i), text = x + 36 + 16;
     Rect at = {left + (on.wide ? 0 : 6), y + 2, w - (on.wide ? 0 : 12), high - 4};
+    if (r->kind == MOMENT) {
+      moment_draw(recalled[r->n], recalled[r->n]->book, (Rect){left + 12, y + 2, w - 24, 0}, H_HIT, i, i == keyed, a, true);
+      continue;
+    }
     if (r->kind == HEAD) {
       TextStyle t = type(14, 600, QUIET);
       t.color.a *= a;
@@ -290,6 +305,7 @@ void search_hand(const AzHand *h) {
   if (h->phase >= AZ_UP && sheet.in.to <= 0) search_end();
 }
 static void open_row(int i) {
+  if (!stale && i >= 0 && i < row_n && rows[i].kind == MOMENT) return moment_go(recalled[rows[i].n]);
   const ReadBook *b = book_at(i);
   if (!b) return;
   if (rows[i].kind != HIT) return open_book(b->id, -1, (ReadSpan){});

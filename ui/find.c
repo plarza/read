@@ -1,6 +1,7 @@
 // Search in the book that is open: every match by chapter as one types, with the words round it. The arrows go from one to the next with the page following beside
 // it; return, or a tap, stays there, and a step back is back where one was.
 #include "panels_inside.h"
+#include "remember.h"
 
 static char words[256];
 static const ReadFound *found;                                // held; what was found last, also while the next is looked for
@@ -11,6 +12,15 @@ static int at = -1;                                           // the one the pag
 static bool went, returns;                                    // the page isn't where it was as this was opened: at `from`, and there was a way back already
 static double from;
 static uint64_t of;                                           // which book
+
+static const Moment *recalled[3];                             // what was meant, if it was a moment
+static int recalled_n;
+static void recall(void) { recalled_n = *words && reading() ? remember(words, read_now(reading()).title, recalled, 3) : 0; }
+static float recalled_high(float w) {
+  float y = 0;
+  for (int i = 0; i < recalled_n; i++) y += moment_draw(recalled[i], NULL, (Rect){0, 0, w, 0}, 0, 0, false, 1, false) + 10;
+  return y;
+}
 
 typedef struct { float y, high; int hit; const char *title; } Row;   // hit -1: a chapter
 static AzaArena arena;
@@ -72,6 +82,7 @@ static void forget(void) {
   az_scroll_reset(&list);
 }
 static void look(void) {
+  recall();
   if (!*words) return forget();
   uint64_t now = read_search(library, read_open_id(reading()), words, is_found, NULL);
   if (now > asked) asked = now;
@@ -113,6 +124,7 @@ static void go(int hit) {
 }
 bool find_key(int key) {
   int n = found && !strcmp(answered, words) ? found->count : 0;
+  if (key == '\n' && recalled_n) return moment_go(recalled[0]), true;
   if (key == '\n') {
     if (!n) return true;
     if (at < 0) go(0);
@@ -140,6 +152,7 @@ void find_left(void) {
 void find_act(AzHot h) {
   if (h.what == H_FIELD) az_type("panel.find", words, false);
   else if (h.what == H_FIELD_CLEAR) *words = 0, forget(), az_type("panel.find", "", false);
+  else if (h.what == H_MOMENT && h.n < recalled_n) moment_go(recalled[h.n]);
   else if (h.what == H_MATCH && found && h.n < found->count) {
     go(h.n);
     went = false;
@@ -150,13 +163,20 @@ void find_act(AzHot h) {
 // ---- how it looks
 
 static float above(void) { return card_head() + (on.wide ? 32 : 42) + 12; }
-float find_high(void) { return above() + (found && found->count ? high_ : 0); }
+float find_high(void) { return above() + (recalled_n ? recalled_high(360) + 12 : found && found->count ? high_ : 0); }
 void find_draw(Rect card, float alpha) {
   float tall = on.wide ? 32 : 42, head = above();
   Rect field = {card.x + 16, card.y + card_head(), card.w - 32, tall}, view = {card.x, card.y + head, card.w, card.h - head};
   bool here = found && !strcmp(answered, words), typing = az_typing_is("panel.find");
   if (reading() && read_now(reading()).no_words) nothing(view, AZ_SEARCH, "No text to search", alpha);
-  else if (*words && here && !found->count && found->all) nothing(view, AZ_SEARCH, "No results", alpha);
+  else if (recalled_n) {
+    float y = view.y - list.at, w = card.w - 24;
+    az_clip_soft(view, list.at);
+    for (int i = 0; i < recalled_n; i++) y += moment_draw(recalled[i], NULL, (Rect){card.x + 12, y, w, 0}, H_MOMENT, i, false, alpha, true) + 10;
+    az_unclip();
+    az_scroll_area(&list, view, recalled_high(w) + (on.wide ? 0 : typing ? az_keyboard() : on.foot) - view.h);
+  }
+  else if (*words && here && !found->count && found->all && !strchr(words, ' ')) nothing(view, AZ_SEARCH, "No results", alpha);
   else if (found && found->count) {
     float top = view.y - list.at, size = on.wide ? 14.5f : 16.5f, x = card.x + 24, w = card.w - 48;
     int first;
@@ -187,5 +207,5 @@ void find_draw(Rect card, float alpha) {
     az_scroll_area(&list, view, high_ + (on.wide ? 0 : typing ? 336 : on.foot) - view.h);   // over the keyboard too
   }
   az_fill(field, tall / 2, fade(role(INK), .075f * alpha));
-  az_find_field(field, "panel.find", words, "Search this book", alpha, H_FIELD, *words ? H_FIELD_CLEAR : 0, "Clear");
+  az_find_field(field, "panel.find", words, "What do you remember?", alpha, H_FIELD, *words ? H_FIELD_CLEAR : 0, "Clear");
 }

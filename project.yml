@@ -147,6 +147,62 @@ targets:
       path: hosts/mac.entitlements
       properties:
         com.apple.security.app-sandbox: false
+  # The prototype, beside Read: seven novels of its own, no account.
+  Next-iOS:
+    templates: [Read]
+    platform: iOS
+    sources:
+      - hosts/ios.m
+      - path: next/books
+        includes: ["*.epub"]
+        buildPhase: resources
+    dependencies:
+      - sdk: UIKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.next
+        PRODUCT_NAME: Read Next
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GCC_PREPROCESSOR_DEFINITIONS: READ_NEXT=1
+    info:
+      path: hosts/next-ios.plist
+      properties:
+        CFBundleDisplayName: Read Next
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: App
+        UIApplicationSupportsIndirectInputEvents: true
+        CADisableMinimumFrameDurationOnPhone: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        ITSAppUsesNonExemptEncryption: false
+  Next-macOS:
+    templates: [Read]
+    platform: macOS
+    sources:
+      - hosts/mac.m
+      - path: next/books
+        includes: ["*.epub"]
+        buildPhase: resources
+    dependencies:
+      - sdk: AppKit.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.read.next
+        PRODUCT_NAME: Read Next
+        GCC_PREPROCESSOR_DEFINITIONS: READ_NEXT=1
+    info:
+      path: hosts/next-mac.plist
+      properties:
+        CFBundleDisplayName: Read Next
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.books
   # What only real fingers show.
   Hands:
     type: bundle.ui-testing
