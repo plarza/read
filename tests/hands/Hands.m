@@ -45,6 +45,23 @@
   [self press:@"Look Up"], sleep(8), [self picture:@"2-look-up"];
   [_app terminate];
 }
+// The words lie under a view of the system's, which once kept every tap on them for itself.
+- (void)testEveryTapOnTheWordsCounts {
+  [self opened];
+  for (int i = 0; i < 3; i++) {
+    [[self at:.5:.3 + .15 * i] tap];                             // the middle: the controls come, and go
+    XCTAssert([[self called:@"Appearance"] waitForExistenceWithTimeout:3]);
+    [[self at:.5:.4] tap];
+    XCTAssert([[self called:@"Appearance"] waitForNonExistenceWithTimeout:3]);
+  }
+  [[self at:.5:.45] doubleTap];                                  // two are two: they come and go, and no word is selected
+  sleep(1);
+  XCTAssert(![self called:@"Copy"].exists && ![self called:@"Appearance"].exists);
+  for (int i = 0; i < 4; i++) [[self at:.9:.45] tap];            // the side: a page each
+  [[self at:.5:.5] tap];
+  XCTAssert([[self called:@"Appearance"] waitForExistenceWithTimeout:3]);
+  [self picture:@"13-four-pages-on"];
+}
 - (void)testTheSheetIsPulledDownAndTheFieldStandsOnTheKeyboard {
   [self opened];
   [[self at:.5:.5] tap];
