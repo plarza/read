@@ -1,0 +1,58 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]  /Resources << /Font << /T 5 0 R /U 8 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 64  >>
+stream
+BT /T 20 Tf 72 700 Td (ab ba) Tj 0 -30 Td /U 20 Tf (ab ba) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [.001 0 0 .001 0 0] /CharProcs << /a 6 0 R /b 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /a /b] >> /FirstChar 97 /LastChar 98 /Widths [800 600] /Resources << >> >>
+endobj
+6 0 obj
+<< /Length 37  >>
+stream
+800 0 0 0 750 750 d1 0 0 750 750 re f
+endstream
+endobj
+7 0 obj
+<< /Length 46  >>
+stream
+600 0 0 0 500 750 d1 0 0 m 250 750 l 500 0 l f
+endstream
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] /FontMatrix [.001 0 0 .001 0 0] /CharProcs << /g1 6 0 R /g2 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /g1 /g2] >> /FirstChar 97 /LastChar 98 /Widths [800 600] /ToUnicode 9 0 R /Resources << >> >>
+endobj
+9 0 obj
+<< /Length 205  >>
+stream
+/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <ff> endcodespacerange 1 beginbfrange <61> <62> <0058> endbfrange 1 beginbfchar <20> <0020> endbfchar endcmap end end
+endstream
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000256 00000 n 
+0000000371 00000 n 
+0000000629 00000 n 
+0000000717 00000 n 
+0000000814 00000 n 
+0000001093 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R  >>
+startxref
+1350
+%%EOF

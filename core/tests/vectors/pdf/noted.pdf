@@ -1,0 +1,94 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R 8 0 R] >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 /MediaBox [0 0 300 300] /Resources << /Font << /F1 3 0 R >> >> >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Length 62  >>
+stream
+BT /F1 14 Tf 20 270 Td (Marked by hand, and struck out.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R] >>
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Highlight /Rect [18 264 90 284] /C [1 .9 0] /QuadPoints [20 282 88 282 20 266 88 266] >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Filled in) /Rect [20 200 140 220] /AP << /N 16 0 R >> >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Btn /T (yes) /AS /On /Rect [20 170 36 186] /AP << /N << /On 17 0 R /Off 18 0 R >> >> >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /StrikeOut /Rect [120 264 210 284] /C [1 0 0] /QuadPoints [120 282 208 282 120 266 208 266] >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Ink /Rect [180 160 280 220] /C [0 0 1] /BS << /W 3 >> /InkList [[182 162 220 218 278 162]] >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Circle /Rect [20 60 100 140] /C [0 .5 0] /BS << /W 2 >> /CA .5 >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Line /Rect [120 60 200 140] /L [122 62 198 138] /C [0 0 0] >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Link /Rect [220 60 280 100] /Border [0 0 1] /C [1 0 0] /A << /S /URI /URI (mailto:keeper@example.org) >> >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Popup /Rect [220 110 280 150] >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Underline /Rect [90 264 118 284] /C [0 0 1] /QuadPoints [90 282 118 282 90 266 118 266] >>
+endobj
+16 0 obj
+<< /Length 81 /Type /XObject /Subtype /Form /BBox [0 0 120 20] /Resources << /Font << /F1 3 0 R >> >> >>
+stream
+/Tx BMC .9 .95 1 rg 0 0 120 20 re f 0 g BT /F1 12 Tf 4 6 Td (Filled in) Tj ET EMC
+endstream
+endobj
+17 0 obj
+<< /Length 40 /Type /XObject /Subtype /Form /BBox [0 0 16 16] >>
+stream
+0 0 16 16 re S 2 w 3 8 m 7 3 l 13 13 l S
+endstream
+endobj
+18 0 obj
+<< /Length 14 /Type /XObject /Subtype /Form /BBox [0 0 16 16] >>
+stream
+0 0 16 16 re S
+endstream
+endobj
+xref
+0 19
+0000000000 65535 f 
+0000000015 00000 n 
+0000000102 00000 n 
+0000000222 00000 n 
+0000000321 00000 n 
+0000000434 00000 n 
+0000000573 00000 n 
+0000000703 00000 n 
+0000000830 00000 n 
+0000000971 00000 n 
+0000001106 00000 n 
+0000001242 00000 n 
+0000001350 00000 n 
+0000001454 00000 n 
+0000001604 00000 n 
+0000001679 00000 n 
+0000001812 00000 n 
+0000002032 00000 n 
+0000002171 00000 n 
+trailer
+<< /Size 19 /Root 1 0 R  >>
+startxref
+2284
+%%EOF

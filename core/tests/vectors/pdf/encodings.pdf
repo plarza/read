@@ -1,0 +1,60 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]  /Resources << /Font << /A 5 0 R /B 6 0 R /C 7 0 R /D 8 0 R /E 9 0 R /F 10 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 254  >>
+stream
+BT /A 12 Tf 72 700 Td (A \001\002\003 B) Tj 0 -20 Td /B 12 Tf (Mac: \216\212\320 \336) Tj 0 -20 Td /C 12 Tf (abgd \245 \262) Tj 0 -20 Td /D 12 Tf (abc \063) Tj 0 -20 Td /E 12 Tf (of\001ce a\002ord \003) Tj 0 -20 Td /F 12 Tf (standard ' ` \256 \257) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [1 /fi /Euro /uni0141] >> >>
+endobj
+6 0 obj
+<< /Type /Font /Subtype /TrueType /BaseFont /Times-Roman /Encoding /MacRomanEncoding >>
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>
+endobj
+9 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [1 /fi /fl /smile] >> /ToUnicode 11 0 R >>
+endobj
+10 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
+endobj
+11 0 obj
+<< /Length 302  >>
+stream
+/CIDInit /ProcSet findresource begin 12 dict begin begincmap 1 begincodespacerange <00> <ff> endcodespacerange 2 beginbfchar <01> <006600660069> <02> <00660066> endbfchar 1 beginbfchar <03> <D83DDE00> endbfchar 2 beginbfrange <20> <7e> <0020> <a0> <a2> [<0041> <0042> <0043>] endbfrange endcmap end end
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000293 00000 n 
+0000000599 00000 n 
+0000000754 00000 n 
+0000000857 00000 n 
+0000000924 00000 n 
+0000000997 00000 n 
+0000001166 00000 n 
+0000001239 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R  >>
+startxref
+1594
+%%EOF
