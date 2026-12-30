@@ -130,4 +130,47 @@
   [book pressForDuration:.8];
   [self press:@"Details"], [self press:@"Change cover"], sleep(8), [self picture:@"9-photos"];
 }
+
+// Not a test: the prototype, used as somebody would, to be filmed (next/film.sh).
+- (void)mark:(NSString *)what {
+  FILE *f = fopen([NSProcessInfo.processInfo.environment[@"READ_FILM"] UTF8String], "a");
+  if (f) fprintf(f, "%s %.3f\n", what.UTF8String, NSDate.date.timeIntervalSince1970), fclose(f);
+}
+- (void)says:(NSString *)words {                               // on its keys, as a thumb does
+  XCTAssert([_app.keyboards.firstMatch waitForExistenceWithTimeout:8]);
+  NSMutableDictionary<NSString *, XCUICoordinate *> *keys = [NSMutableDictionary new];
+  for (NSUInteger i = 0; i < words.length; i++) {
+    NSString *k = [words substringWithRange:NSMakeRange(i, 1)];
+    if (keys[k]) continue;
+    CGRect r = _app.keys[[k isEqual:@" "] ? @"space" : k].frame;
+    keys[k] = [[_app coordinateWithNormalizedOffset:CGVectorMake(0, 0)] coordinateWithOffset:CGVectorMake(CGRectGetMidX(r), CGRectGetMidY(r))];
+  }
+  [self mark:@"types"];
+  for (NSUInteger i = 0; i < words.length; i++) [keys[[words substringWithRange:NSMakeRange(i, 1)]] tap];
+  [self mark:@"typed"];
+}
+- (void)testFilm {
+  if (!NSProcessInfo.processInfo.environment[@"READ_FILM"]) return;
+  [_app terminate];
+  _app = [[XCUIApplication alloc] initWithBundleIdentifier:@"network.aza.read.next"];
+  [_app launch];
+  XCTAssert([[self called:@"Metamorphosis"] waitForExistenceWithTimeout:30]), sleep(4);
+  [_app terminate], [_app launch], sleep(2);
+  NSArray *all = @[@[@"letter", @"where she lies about the letter", @"She dared not"], @[@"bug", @"he wakes up as a bug", @"One morning"], @[@"snake", @"the snake comes down the bell rope", @"“It is a swamp"]];
+  for (NSArray *one in all) {
+    [self mark:[one[0] stringByAppendingString:@" from"]];
+    sleep(1);
+    [self press:@"A title, or what"];
+    usleep(700000), [self picture:[one[0] stringByAppendingString:@"-1"]];
+    [self says:one[1]];
+    XCTAssert([[self called:one[2]] waitForExistenceWithTimeout:6]);
+    usleep(1300000), [self picture:[one[0] stringByAppendingString:@"-2"]];
+    [[self called:one[2]] tap];
+    sleep(3), [self picture:[one[0] stringByAppendingString:@"-3"]];
+    [self mark:[one[0] stringByAppendingString:@" to"]];
+    [[self at:.5:.5] tap];
+    [self press:@"Library"], sleep(2);
+    if ([self called:@"Close search"].exists) [self press:@"Close search"], sleep(1);
+  }
+}
 @end

@@ -126,7 +126,7 @@ static void lay_out(void) {
   free(groups);
   int spaces = 0;
   for (const char *c = query; *c; c++) spaces += *c == ' ';
-  if (any_words() && spaces < 3 && ((!row_n && answered) || mine->indexing)) add(NOTE, row_n == 0, 0, NOTE_ROW);
+  if (any_words() && spaces < 1 && ((!row_n && answered) || mine->indexing)) add(NOTE, row_n == 0, 0, NOTE_ROW);
   if (keyed >= row_n) keyed = -1;
 }
 static float row_high(int i) { return (i + 1 < row_n ? rows[i + 1].y : rows_end) - rows[i].y; }
