@@ -146,6 +146,7 @@ static void little_memory_changes_nothing(void) {
 
 #include "check-panels.m"
 #include "check-reader.m"
+#include "check-hands.m"
 #include "check-shelf.m"
 #include "check-paint.m"
 static int check(int only) { // the device, or -1
@@ -169,6 +170,11 @@ static int check(int only) { // the device, or -1
       ONE(a_touch_while_pages_move_sends_them_on),
       ONE(a_page_put_back_is_still_there),
       ONE(a_long_press_turns_nothing),
+      ONE(taps_count_while_a_book_still_opens),
+      ONE(a_book_on_its_way_home_comes_back_when_touched),
+      ONE(a_sheet_is_pulled_down_from_anywhere),
+      ONE(one_drag_goes_from_a_list_to_its_sheet_and_back),
+      ONE(a_sheet_is_caught_on_its_way),
       ONE(a_scroll_and_its_pages_agree),
       ONE(a_jump_has_a_way_back),
       ONE(the_keys_go_to_a_chapters_ends),

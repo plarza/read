@@ -1,4 +1,4 @@
-// The library: real books standing on their shelves, with what is being read above them. Only what is seen is looked at, so six thousand cost what sixty do.
+// The library: real books that float in rows, each over its own soft shadow, with what is being read above them. Only what is seen is looked at, so six thousand cost what sixty do.
 #include "shelf.h"
 
 Filter filter;
@@ -23,14 +23,14 @@ static struct { char id[96]; Where from; } hidden, touched;
 #define GUTTER (on.wide ? 28.f : 16.f)
 #define BETWEEN (on.wide ? 28.f : on.roomy ? 24.f : 18.f)
 #define COVER_HIGH 1.5f                                       // the room a book has, for its width
-static const float WORDS = 69, PILLS = 34, CARD_HIGH = 170, CARD_WIDE = 520, NARROW = 300;   // NARROW: a card with large letters on a small screen
+static const float WORDS = 62, PILLS = 34, CARD_HIGH = 170, CARD_WIDE = 520, NARROW = 300;   // NARROW: a card with large letters on a small screen
 static float cell_wide(void) { return want > 0 ? want : on.roomy ? 132 : 100; }
 float library_left(void) { return side_wide(); }
 float head_high(void) { return on.wide ? 60 : on.top + 56; }
 static float foot_high(void) { return on.wide ? 0 : fmaxf(on.foot - 8, 12) + 48; }   // the search field's
 
 typedef struct { float x, w, top, columns; } Grid;            // top: where the first row's books begin, before it is scrolled
-typedef struct { float x, foot, wide, high; } Cell;           // the room of one: its left edge, and the board under it
+typedef struct { float x, foot, wide, high; } Cell;           // the room of one: its left edge, and where the book's foot is
 static float inner_left(void) { return library_left() + GUTTER + on.left; }
 static float inner_wide(void) { return on.w - on.right - GUTTER - inner_left(); }
 static float most_columns(void) { return fmaxf(1, floorf((inner_wide() + BETWEEN) / (64 + BETWEEN))); }
@@ -145,13 +145,10 @@ int books_begin(Room *r) {
   return az_scene_begin(on.w, on.h, *r);
 }
 static const float TURNED = .30f;                             // a little to the right, so that its spine is seen
-// What stands before the wall is seen larger and further out: it is laid out by so much less, and is seen where it belongs.
-static float front_of(float deep) { return deep > 0 ? deep / 2 - 3 - (deep - 8) * .22f : 0; }
-static float nearer(float deep) { return 1 - front_of(deep) / library_room().distance; }
 static Pose stands(const Stand *s, const AzBook *b) {
-  float wide = s->high * b->shape, up = s->raised, k = nearer(s->deep);
+  float wide = s->high * b->shape, up = s->raised;
   Room r = library_room();
-  Pose p = {.at = {r.before.x + (s->x + wide / 2 - on.w / 2 - r.before.x) * k, (on.h / 2 - s->foot) * k, front_of(s->deep) - b->thick * s->high / 2}, .yaw = TURNED};   // its front near the edge of the board, however thick it is
+  Pose p = {.at = {s->x + wide / 2 - on.w / 2, on.h / 2 - s->foot, -b->thick * s->high / 2}, .yaw = TURNED};   // its front near the edge of the board, however thick it is
   p.yaw -= atan2f(p.at.x - r.before.x, r.distance) * .75f;    // all of them nearly alike, wherever they stand
   p.at.z += (up * .14f + s->pressed * .20f) * s->high;
   p.yaw *= 1 - .45f * s->pressed;
@@ -161,18 +158,13 @@ static Pose stands(const Stand *s, const AzBook *b) {
   }
   return p;
 }
-static float deep_of(float high) { return roundf(high * .45f) + 8; }   // a board has room for the thickest book, turned as they are
-static float edge_of(float foot, float deep) {                 // where the upper edge of a board is seen that books stand on at `foot`
-  float far = library_room().distance;
-  return on.h / 2 + (foot - on.h / 2) * nearer(deep) * far / (far - deep / 2);
-}
 static void size_of(const ReadBook *b, float wide, float high, float *w, float *h) {   // as large as it goes into its room, standing on its foot
   float shape = book_shape(b);
   *w = fminf(wide, high * shape), *h = *w / shape;
 }
 int book_stand(const Stand *s, float light) {
   AzBook b = book_of(s->book, s->high, true);
-  return az_book(&b, stands(s, &b), s->high * nearer(s->deep), light);
+  return az_book(&b, stands(s, &b), s->high, light);
 }
 
 // On a corner of its front: still to come, finished, or how far in. Nothing on one that wasn't begun.
@@ -258,7 +250,7 @@ static Stand card_stand(const ReadBook *b, Rect r) {
   return s;
 }
 static Stand cell_stand(const ReadBook *b, Cell c, float scroll) {
-  Stand s = {.book = b, .x = c.x, .foot = c.foot - scroll, .deep = deep_of(c.high)};
+  Stand s = {.book = b, .x = c.x, .foot = c.foot - scroll};
   float w;
   size_of(b, c.wide, c.high, &w, &s.high);
   return s;
@@ -332,36 +324,25 @@ static void side_draw_books(const Side *s, float alpha, float leaving) {
     }
     AzBook book = book_of(b, it.high, true);
     Pose pose = stands(&it, &book);
-    int body = az_book(&book, pose, it.high * nearer(it.deep), 1 - .12f * clampf(it.pressed, 0, 1));
+    int body = az_book(&book, pose, it.high, 1 - .12f * clampf(it.pressed, 0, 1));
+    az_book_shade(body, it.high * (.055f + .045f * clampf(it.raised, 0, 1) - .035f * clampf(it.pressed, 0, 1)), on.dark ? .9f : .62f);   // it floats: the higher, the further off and the wider
     if (s->live) was_drawn(s->books->at[i], SHELF_, body, &pose);
     if (body_n < 512) bodies[body_n++] = (Body_){i, body};
   }
-  // The boards run from side to side, under every row that is seen.
   int across = (int)roundf(g->columns);
-  if (n && fabsf(g->columns - (float)across) < .03f) {        // while they go to other rows there is none for them to stand on
-    for (int i = first / across * across; i < last; i += across) {
-      float y = cell_at(g, i).foot + up;
-      if (y > -20 && y < on.h + 60) az_board((on.h / 2 - y) * nearer(deep_of(cell_at(g, i).high)), library_left() - on.w / 2 - 40, on.w / 2 + 40, deep_of(cell_at(g, i).high), on.dark ? RGB(0x26262a) : RGB(0xe9e9ee));
-    }
-  }
   Rect fronts[512], card_front = card_body >= 0 ? az_book_front(card_body) : (Rect){};
   for (int k = 0; k < body_n; k++) fronts[k] = az_book_front(bodies[k].body);
   az_scene_end();
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, alpha);
 
   if (card_body >= 0 && !current->here) book_badge(current, card_front, alpha);
-  for (int k = 0; k < body_n; k++) {
-    Cell c = cell_at(g, bodies[k].i);
-    float edge = edge_of(c.foot + up, deep_of(c.high));       // seen from below it hides a book's foot
-    fronts[k].h = fminf(fronts[k].h, edge - fronts[k].y);
-    book_badge(mine->books + s->books->at[bodies[k].i], fronts[k], alpha);
-  }
+  for (int k = 0; k < body_n; k++) book_badge(mine->books + s->books->at[bodies[k].i], fronts[k], alpha);
   float between = g->columns - floorf(g->columns), words = fabsf(between - .5f) * 2;
   for (int i = first; i < last; i++) {
     const ReadBook *b = mine->books + s->books->at[i];
     Cell c = cell_at(g, i);
     float foot = c.foot + up;
-    if (foot + WORDS > 0 && foot < on.h) titled(b, c.x, foot + 30, c.wide, alpha * words);
+    if (foot + WORDS > 0 && foot < on.h) titled(b, c.x, foot + 25, c.wide, alpha * words);
     if (touch) az_hot((Rect){c.x - 4, foot - c.high, c.wide + 8, c.high + WORDS}, H_BOOK, i, called(b));
   }
   // What comes next into sight is fetched before it does, further ahead the faster it goes.

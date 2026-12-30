@@ -2,7 +2,7 @@
 #include "reader_inside.h"
 
 static struct { const ReadLeaf *of, *leaf; int32_t link; Rect from; Spring in; bool on; AzScroll scroll; } note;   // both held
-static struct { const ReadLeaf *leaf; ReadBox box; char words[256]; AzCard card; Closer closer; bool on, moved, nearer; double since; } picture;
+static struct { const ReadLeaf *leaf; ReadBox box; char words[256]; AzCard card; AzCloser closer; bool on, moved, nearer; double since; } picture;
 static struct {                                                // a sound, or a film
   const ReadLeaf *leaf;
   const ReadPicture *what;
@@ -66,7 +66,7 @@ static int32_t link_near(const ReadLeaf *l, Vec2 p) {          // a fingertip is
 void picture_close(void) {
   if (!picture.on) return;
   picture.on = false;
-  picture.closer.how = CLOSER_RESTS;
+  picture.closer.how = AZ_CLOSER_RESTS;
   az_card_back(&picture.card);
 }
 bool picture_open(void) { return picture.on; }
@@ -78,7 +78,7 @@ static void look(const ReadLeaf *l, ReadBox box, const ReadPicture *p) {
   aza_snap_hold(l);
   picture_drop();
   picture.leaf = l, picture.box = box, picture.on = true;
-  picture.closer = (Closer){.z = 1};
+  picture.closer = (AzCloser){.z = 1};
   size_t n = p->words.length < sizeof picture.words - 1 ? p->words.length : sizeof picture.words - 1;
   char all[sizeof picture.words] = "";
   if (n) memcpy(all, p->words.at, n);
@@ -327,7 +327,7 @@ static Rect fitted(void) {
   float edge = on.wide ? 40 : 0, w = on.w - edge * 2, h = on.h - (on.wide ? 80 : on.top + on.foot + 32), k = minf(w / maxf(picture.box.w, 1), h / maxf(picture.box.h, 1));
   return (Rect){(on.w - picture.box.w * k) / 2, (on.h - picture.box.h * k) / 2, picture.box.w * k, picture.box.h * k};
 }
-static Bounds its_bounds(void) { return (Bounds){fitted(), {0, 0, on.w, on.h}}; }
+static AzCloserIn its_bounds(void) { return (AzCloserIn){fitted(), {0, 0, on.w, on.h}}; }
 static void picture_draw(void) {
   if (!picture.leaf) return;
   Stands all[8], s = {picture.leaf, here.page.x, here.page.y, 1};
@@ -359,14 +359,14 @@ static void picture_draw(void) {
   if (picture.on) az_hot((Rect){0, 0, on.w, on.h}, H_PICTURE, 0, *picture.words ? picture.words : "Picture");
 }
 void picture_hand(const AzHand *h) {
-  if (h->phase == AZ_TOUCH) picture.moved = false, picture.since = h->t, picture.nearer = picture.closer.z > 1.03f;
+  if (h->phase == AZ_TOUCH) picture.moved = false, picture.since = h->t, picture.nearer = !az_closer_flat(&picture.closer);
   if (!picture.moved && hypotf(h->x - h->x0, h->y - h->y0) > 4) picture.moved = true;
-  if (picture.nearer) closer_hand(&picture.closer, its_bounds(), h);
+  if (picture.nearer) az_closer_hand(&picture.closer, its_bounds(), h);
   else if (az_card_hand(&picture.card, h, on.w, on.h)) picture.on = false;
   if (h->phase == AZ_UP && !picture.moved && h->t - picture.since < .35) picture_close();
 }
 void picture_nudge(float dx, float dy) {
-  if (picture.closer.z > 1.03f) closer_by(&picture.closer, its_bounds(), dx, dy);
+  if (!az_closer_flat(&picture.closer)) az_closer_by(&picture.closer, its_bounds(), dx, dy);
 }
 bool picture_pinch(AzPhase phase, float scale, float x, float y) {
   if (!picture.on && phase == AZ_TOUCH && !here.pdf) {         // two fingers on one take it off the page
@@ -379,7 +379,7 @@ bool picture_pinch(AzPhase phase, float scale, float x, float y) {
     look(s.leaf, box, what);
   }
   if (!picture.on) return false;
-  closer_pinch(&picture.closer, its_bounds(), phase, scale, x, y);
+  az_closer_pinch(&picture.closer, its_bounds(), phase, scale, x, y);
   return true;
 }
 
@@ -404,7 +404,7 @@ bool notes_step(float dt) {
   }
   if (picture.leaf) {
     moving |= az_card_step(&picture.card, dt);
-    moving |= closer_step(&picture.closer, its_bounds(), dt);
+    moving |= az_closer_step(&picture.closer, its_bounds(), dt);
     if (!picture.on && picture.card.in.at < .004f) picture_drop();
   }
   if (sound.leaf) {                                            // it goes where its page goes, and ends with it. The system draws a film over everything: nothing may come over it

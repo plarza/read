@@ -45,6 +45,20 @@
   [self press:@"Look Up"], sleep(8), [self picture:@"2-look-up"];
   [_app terminate];
 }
+- (void)testTheSheetIsPulledDownAndTheFieldStandsOnTheKeyboard {
+  [self opened];
+  [[self at:.5:.5] tap];
+  [self press:@"Appearance"];
+  XCTAssert([[self called:@"Line spacing"] waitForExistenceWithTimeout:4]);
+  sleep(1), [self picture:@"11-appearance"];
+  [[self at:.62:.72] pressForDuration:.05 thenDragToCoordinate:[self at:.62:.97]]; // on its sliders
+  XCTAssert([[self called:@"Line spacing"] waitForNonExistenceWithTimeout:4]);
+  [self press:@"Library"];
+  [self press:@"Titles, authors"];
+  sleep(1), [self picture:@"12-search"];
+  XCUIElement *keys = _app.keyboards.firstMatch, *field = [self called:@"Titles, authors"];
+  if (keys.exists && keys.frame.size.height > 100) XCTAssertEqualWithAccuracy(CGRectGetMaxY(field.frame), CGRectGetMinY(keys.frame) - 10, 24);
+}
 - (void)testAHandleIsDraggedAndThePageStays {
   [self opened];
   [[self at:.5:.45] pressForDuration:.8];

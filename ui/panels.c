@@ -31,6 +31,7 @@ static Rect place(void) {
   if (beside()) return (Rect){on.w - (w + 16 + on.right) * in, panel_top(), w, high};
   return (Rect){INSET, on.h - (high + INSET) * in, w, high};
 }
+float panel_over(void) { return seen && !beside() ? clampf(sheet.in.at, 0, 1) : 0; }
 float panel_beside(void) { return seen && beside() ? clampf(sheet.in.at, 0, 1) : 0; }
 float panel_covers(void) { return seen && beside() ? (place_wide() + 16 + on.right) * clampf(sheet.in.at, 0, 1) : 0; }
 
@@ -156,7 +157,7 @@ static void aside(const AzHand *h) {                          // on an iPad the 
 AzGrab panel_grab(const AzHand *h) {
   AzGrab its = now_ == PANEL_CONTENTS ? contents_grab(h) : now_ == PANEL_LOOK ? looks_grab(h) : NULL;
   if (its || on.wide || h->way == AZ_AT_ONCE) return its;
-  return beside() ? h->way == AZ_RIGHTWARD ? aside : NULL : h->way == AZ_PULLED ? down : NULL;
+  return beside() ? h->way == AZ_RIGHTWARD ? aside : NULL : az_sheet_takes(h) ? down : NULL;
 }
 
 static bool keys_are_on_something(void) {                     // the keys have chosen something here: the arrows are for that
@@ -196,31 +197,6 @@ void percent_text(char out[8], double progress) {
   snprintf(out, 8, "%d%%", (int)lround(fmin(fmax(p, 0), 1) * 100));
 }
 
-static float tab_wide(Rect r, int n) { return (r.w - 6) / (float)n; }
-void tabs(Rect r, const char *const *names, int n, int on_, Spring *at, float alpha, int what) {
-  float wide = tab_wide(r, n), x = r.x + 3 + at->at * wide;
-  az_fill(r, r.h / 2, fade(role(INK), .075f * alpha));
-  Rect thumb = {x, r.y + 3, wide, r.h - 6};
-  if (!on.dark) az_shadow((Rect){thumb.x, thumb.y + 1, thumb.w, thumb.h}, thumb.h / 2, 5, fade(BLACK, .14f * alpha));
-  az_fill(thumb, thumb.h / 2, on.dark ? fade(WHITE, .17f * alpha) : fade(WHITE, alpha));   // raised in the dark too: lighter than its track, not a hole in it
-  if (az_over(thumb)) az_fill(thumb, thumb.h / 2, fade(role(INK), .05f * alpha));
-  float size = on.wide ? 13 : 14.5f;                          // all of them as large as the longest can be
-  for (int i = 0; i < n; i++)
-    while (size > 11 && az_text_width(names[i], (TextStyle){.size = size, .weight = 640}) > wide - 10) size -= .5f;
-  for (int i = 0; i < n; i++) {
-    Rect t = {r.x + 3 + (float)i * wide, r.y, wide, r.h};
-    float is_on = clampf(1 - fabsf(at->at - (float)i), 0, 1);
-    TextStyle s = within(in_middle(type(size, i == on_ ? 640 : 500, INK)), wide - 10);
-    s.color.a *= (.62f + .38f * is_on) * (1 - .35f * az_press(what, i)) * alpha;
-    if (i != on_ && az_over(t)) s.color.a = fmaxf(s.color.a, .85f * alpha);
-    az_text(t.x + t.w / 2, r.y + r.h / 2 + s.size * .35f, names[i], s);
-    if (alpha > .5f) az_hot((Rect){t.x, t.y - (on.wide ? 0 : 5), t.w, t.h + (on.wide ? 0 : 10)}, what, i, names[i]);
-  }
-}
-bool tabs_step(Spring *at, int on_, float dt) {
-  at->to = (float)on_;
-  return az_moves(at, dt, AZ_FEEL_QUICK);
-}
 void nothing(Rect r, AzIcon icon, const char *words, float alpha) {
   float x = r.x + r.w / 2, y = r.y + r.h * .42f;
   az_icon(icon, x, y - 14, 26, fade(role(FAINT), alpha));

@@ -79,10 +79,10 @@ static bool turned(Turn i) {
 // ---- what moves
 
 static AzScroll list, strip = {.across = true};
-static Spring at_layout, knobs[AMOUNTS], switches[TURNS];
-static int held = -1;                                         // the slider in the hand
-static float grip;                                            // how far beside the middle of its knob the finger has it
-static Rect tracks[AMOUNTS];                                  // where they were drawn
+enum { KNOB = 44 };
+static AzTabs layout;
+static AzKnob knobs[AMOUNTS];
+static Spring switches[TURNS];
 static bool fresh;
 static double opened;
 static float ring_of(int what, int n, bool chosen) {           // it comes round what is chosen; as the panel opens it is there already
@@ -96,19 +96,15 @@ void looks_open(void) {
   az_scroll_reset(&list);
   fresh = true;
   opened = on.now;
-  held = by_keys = -1;
-  at_layout.at = typography().scroll;
-  for (int i = 0; i < AMOUNTS; i++) knobs[i] = (Spring){(float)step_now((Amount)i), 0, 0};
+  by_keys = -1;
+  layout = (AzTabs){.at = {typography().scroll, typography().scroll, 0}};
+  for (int i = 0; i < AMOUNTS; i++) knobs[i] = (AzKnob){.at = {(float)step_now((Amount)i), 0, 0}, .wide = KNOB, .most = (float)(steps((Amount)i) - 1)};
   for (int i = 0; i < TURNS; i++) switches[i] = (Spring){turned((Turn)i), 0, 0};
 }
-void looks_end(void) { known = false, held = by_keys = -1; }
+void looks_end(void) { known = false, by_keys = -1; }
 bool looks_step(float dt) {
-  bool moving = tabs_step(&at_layout, typography().scroll, dt);
-  for (int i = 0; i < AMOUNTS; i++) {
-    if (held == i) continue;
-    knobs[i].to = (float)step_now((Amount)i);
-    moving |= az_moves(knobs + i, dt, AZ_FEEL_QUICK);
-  }
+  bool moving = az_tabs_step(&layout, typography().scroll, dt);
+  for (int i = 0; i < AMOUNTS; i++) moving |= az_knob_step(knobs + i, (float)step_now((Amount)i), dt);
   for (int i = 0; i < TURNS; i++) switches[i].to = turned((Turn)i), moving |= az_moves(switches + i, dt, AZ_FEEL_QUICK);
   int n = az_pressed(H_LETTER, 0) ? 0 : az_pressed(H_LETTER, 1) ? 1 : -1;
   if (n != letter.n) letter = (typeof(letter)){.n = n, .since = on.now, .next = on.now + .5};
@@ -205,20 +201,18 @@ static float faces_grid(Rect r, float alpha, bool draw) {
   return (float)lines * (high + gap) - gap;
 }
 
-enum { KNOB = 44 };
-static float knob_x(Rect t, Amount a, float at) { return t.x + KNOB / 2.f + (t.w - KNOB) * at / (float)(steps(a) - 1); }
-static float part_at(Rect t, Amount a, float x) { return clampf((x - t.x - KNOB / 2.f) / fmaxf(t.w - KNOB, 1), 0, 1) * (float)(steps(a) - 1); }
 static void amount(Rect t, Amount a, float alpha) {           // the number is on what one moves
-  tracks[a] = t;
-  float y = t.y + t.h / 2, at = knobs[a].at, x = knob_x(t, a, clampf(at, 0, (float)(steps(a) - 1)));
-  bool lit = held == (int)a || by_keys == (int)a || az_chosen(H_AMOUNT, a) || az_pressed(H_AMOUNT, a), near = lit || az_over(t);
+  AzKnob *its = knobs + a;
+  its->r = t;
+  float y = t.y + t.h / 2, at = its->at.at, x = az_knob_x(its, clampf(at, 0, its->most));
+  bool lit = its->held || by_keys == (int)a || az_chosen(H_AMOUNT, a) || az_pressed(H_AMOUNT, a), near = lit || az_over(t);
   float thick = near ? 6 : 4;
   Rect line = {t.x + KNOB / 2.f - 3, y - thick / 2, t.w - KNOB + 6, thick};
   az_fill(line, thick / 2, fade(role(INK), .14f * alpha));
   az_fill((Rect){line.x, line.y, x - line.x, thick}, thick / 2, fade(role(ACCENT), .9f * alpha));
   if (steps(a) < 16)
     for (int i = 0; i < steps(a); i++) {                      // where it stops
-      float px = knob_x(t, a, (float)i);
+      float px = az_knob_x(its, (float)i);
       if (px > x + 4) az_fill((Rect){px - 3, y - 3, 6, 6}, 3, fade(on.dark ? RGB(0x77777c) : RGB(0xb4b4ba), alpha));
     }
   float grown = az_raised(H_AMOUNT, a, lit), w = KNOB + 6 * grown, h = 28 + 4 * grown;
@@ -298,7 +292,7 @@ void looks_draw(Rect card, float alpha) {
   fresh = false;
   az_scroll_area(&list, view, end + (on.roomy ? 18 : fmaxf(on.foot - 8, 18)) - card.y - card.h);
   bool alone = !on.roomy && reading() && read_is_pdf(reading());   // a PDF has nothing else to choose here: they stand in the middle
-  tabs((Rect){card.x + 16, card.y + (alone ? fmaxf(card_head(), (card.h - 24) / 2) : card_head()), card.w - 32, on.wide ? 30 : 36}, layouts, 2, typography().scroll, &at_layout, alpha, H_LAYOUT);
+  az_tabs(&layout, (Rect){card.x + 16, card.y + (alone ? fmaxf(card_head(), (card.h - 24) / 2) : card_head()), card.w - 32, on.wide ? 30 : 36}, layouts, 2, typography().scroll, alpha, H_LAYOUT);
 }
 
 // ---- what is touched
@@ -315,7 +309,7 @@ void looks_act(AzHot h, float x) {
     if (!letter.repeated) step_to(SIZE, step_now(SIZE) + (h.n ? 1 : -1));
     letter.repeated = false;
     return;
-  case H_AMOUNT: step_to((Amount)h.n, (int)lroundf(part_at(tracks[h.n], (Amount)h.n, x))); return;
+  case H_AMOUNT: step_to((Amount)h.n, (int)lroundf(az_knob_at(knobs + h.n, x))); return;
   default: return;
   }
   ReadTypography was = typography();
@@ -324,24 +318,16 @@ void looks_act(AzHot h, float x) {
 }
 static void slide(const AzHand *h) {
   Amount a = (Amount)h->on.n;
-  Rect t = tracks[a];
-  if (h->phase == AZ_TOUCH) {
-    held = a, by_keys = -1;
-    float k = knob_x(t, a, knobs[a].at);
-    grip = fabsf(h->x0 - k) <= KNOB / 2.f + 6 ? h->x0 - k : 0;   // off its knob it comes to the finger
-  }
-  if (held != (int)a) return;
-  if (h->phase != AZ_GONE) {
-    knobs[a] = (Spring){part_at(t, a, h->x - grip), 0, 0};
-    step_to(a, (int)lroundf(knobs[a].at));
-  }
-  if (h->phase >= AZ_UP) held = -1;
+  by_keys = -1;
+  if (az_knob_hand(knobs + a, h)) step_to(a, (int)lroundf(knobs[a].at.at));
+}
+static void along(const AzHand *h) {
+  int to = az_tabs_hand(&layout, h);
+  if (to >= 0) looks_act((AzHot){.what = H_LAYOUT, .n = to}, 0);
 }
 AzGrab looks_grab(const AzHand *h) {
-  if (h->on.what != H_AMOUNT) return NULL;
-  Amount a = (Amount)h->on.n;
-  if (h->way == AZ_AT_ONCE) return on.wide || fabsf(h->x0 - knob_x(tracks[a], a, knobs[a].at)) <= KNOB / 2.f + 6 ? slide : NULL;
-  return h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD ? slide : NULL;
+  if (h->on.what == H_LAYOUT) return az_tabs_take(&layout, h) ? along : NULL;
+  return h->on.what == H_AMOUNT && az_knob_takes(knobs + h->on.n, h) ? slide : NULL;
 }
 
 bool looks_key(int key) {

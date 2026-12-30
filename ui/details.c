@@ -354,7 +354,7 @@ static void pulled(const AzHand *h) {
   az_sheet_hand(&its.sheet, h, card().h + 10);
   if (h->phase >= AZ_UP && its.sheet.in.to <= 0) its.sheet.in.to = 1, close_();
 }
-AzGrab details_grab(const AzHand *h) { return its.open && !naming.open && sheets() && h->way == AZ_PULLED ? pulled : NULL; }
+AzGrab details_grab(const AzHand *h) { return its.open && !naming.open && sheets() && az_sheet_takes(h) ? pulled : NULL; }
 void details_act(AzHot h) {
   const ReadBook *b = read_book(mine, its.id);
   switch (h.what) {

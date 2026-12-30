@@ -7,7 +7,7 @@
 
 typedef enum { LINES, HIGHLIGHTS, BOOKMARKS, TABS } Tab;
 static Tab tab;
-static Spring at_tab;
+static AzTabs tabs;
 static AzScroll lists[TABS];
 static bool fresh;                                            // just opened: the line one is at is to be in view
 
@@ -234,7 +234,7 @@ static void marks_draw(Tab t, Rect card, Rect view, float alpha) {
 void contents_open(void) {
   fresh = true;
   tab = LINES;
-  at_tab = (Spring){};
+  tabs = (AzTabs){};
   for (int i = 0; i < TABS; i++) az_scroll_reset(lists + i);
 }
 void contents_end(void) {
@@ -244,7 +244,7 @@ void contents_end(void) {
   swiped = (AzSwipe){};
 }
 bool contents_step(float dt) {
-  bool moving = tabs_step(&at_tab, (int)tab, dt);
+  bool moving = az_tabs_step(&tabs, (int)tab, dt);
   return az_swipe_step(&swiped, dt, swiped.what ? contents_which(swiped.what, swiped.n) : 0) || moving;
 }
 static float above(void) { return card_head() + (on.wide ? 30 : 36) + 12; }
@@ -261,7 +261,7 @@ void contents_draw(Rect card, float alpha) {
   Rect view = {card.x, card.y + head, card.w, card.h - head};
   if (tab == LINES) lines_draw(card, view, alpha);
   else marks_draw(tab, card, view, alpha);
-  tabs((Rect){card.x + 16, card.y + card_head(), card.w - 32, high}, names, TABS, (int)tab, &at_tab, alpha, H_TAB);
+  az_tabs(&tabs, (Rect){card.x + 16, card.y + card_head(), card.w - 32, high}, names, TABS, (int)tab, alpha, H_TAB);
 }
 bool contents_ready(float w, bool again) {                    // a little of what it will need first; true: there is more
   static int at;                                              // of the marks: how many were set
@@ -365,4 +365,11 @@ static void pull(const AzHand *h) {
   int n = swiped.n;
   if (az_swiped(&swiped, h) < 0 && hold_on_to(mark_at(tab, n))) take_out();
 }
-AzGrab contents_grab(const AzHand *h) { return !on.wide && h->way == AZ_LEFTWARD && h->on.what == H_MARKED && mark_at(tab, h->on.n) ? pull : NULL; }
+static void along(const AzHand *h) {
+  int to = az_tabs_hand(&tabs, h);
+  if (to >= 0) contents_act((AzHot){.what = H_TAB, .n = to});
+}
+AzGrab contents_grab(const AzHand *h) {
+  if (h->on.what == H_TAB) return az_tabs_take(&tabs, h) ? along : NULL;
+  return !on.wide && h->way == AZ_LEFTWARD && h->on.what == H_MARKED && mark_at(tab, h->on.n) ? pull : NULL;
+}

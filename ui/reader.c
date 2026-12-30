@@ -13,8 +13,7 @@ Here here = {.scale = 1};
 static struct {
   char id[128];
   bool on;                                                    // there is a book here, or it is on its way out
-  AzCard card;
-  Spot from;
+  AzOpening out;                                              // out of its place on the shelf
   char problem[256];                                          // why it can't be opened
   bool waits;                                                 // it isn't on this device yet
   struct { char anchor[1024]; int32_t part; ReadSpan span; bool set; } to;   // where it is to be opened
@@ -27,12 +26,11 @@ static double hides;                                           // when a mouse a
 static float was_px, was_py;
 static AzTurning heading;
 
-ReadReader *reading(void) { return book.on && book.card.in.to > 0 ? here.r : NULL; }
-bool reader_is_open(void) { return book.on && book.card.in.to > 0; }
+ReadReader *reading(void) { return book.on && book.out.card.in.to > 0 ? here.r : NULL; }
+bool reader_is_open(void) { return book.on && book.out.card.in.to > 0; }
 float reader_in(void) {
   if (!book.on) return 0;
-  float in = clampf(minf(book.card.in.at, book.card.tall.at), 0, 1), away = az_card_away(&book.card, maxf(on.h, 1));
-  return in > .998f && away < .001f ? 1 : minf(in * (1 - away), .98f);
+  return az_opening_in(&book.out, on.h);
 }
 static bool rests(void) { return reader_is_open() && reader_in() == 1; }
 
@@ -126,6 +124,10 @@ static void goes_to(void) {
   if (*book.to.anchor) read_go_anchor(here.r, book.to.anchor);
   else if (book.to.part >= 0) read_go_hit(here.r, book.to.part, book.to.span);
 }
+static void from_shelf(void) {                                 // where it stands now
+  Spot s = library_spot(book.id);
+  book.out.from = s.r, book.out.yaw = s.yaw, book.out.pitch = s.pitch, book.out.there = s.there;
+}
 static void begins(void) {
   if (here.r || !book.on || on.w <= 0) return;
   const ReadBook *b = shelves ? read_book(shelves, book.id) : NULL;
@@ -153,7 +155,7 @@ static void shut(void) {                                       // it is back on 
   words_forget();
   read_close(here.r);
   here = (Here){.scale = 1};
-  closer = (Closer){.z = 1};
+  closer = (AzCloser){.z = 1};
   ribbon = way_back = done = (Spring){};
   heading = (AzTurning){};
   book = (typeof(book)){};
@@ -166,14 +168,14 @@ void reader_open(const char *id, const char *anchor, int32_t part, ReadSpan span
   if (!same) {
     az_copy_text(book.id, sizeof book.id, id);
     book.on = true;
-    if (on.w > 0 && !on.first) book.from = library_spot(id);
-    else book.card = (AzCard){.in = {1, 1, 0}, .tall = {1, 1, 0}};   // it was left open: there is nothing to come out of
+    if (on.w > 0 && !on.first) from_shelf();
+    else book.out = (AzOpening){.card = {.in = {1, 1, 0}, .tall = {1, 1, 0}}, .front = {1, 1, 0}};   // it was left open: there is nothing to come out of
   }
   book.to.part = part, book.to.span = span;
   az_copy_text(book.to.anchor, sizeof book.to.anchor, anchor ? anchor : "");
   book.to.set = anchor || part >= 0;
   az_type_end();
-  az_card_open(&book.card);
+  az_opens(&book.out);
   library_hide(book.id);
   if (!on.wide) here.controls.to = 0;
   host.wish(UI_BARS, "", (Rect){});
@@ -189,13 +191,13 @@ static void closes(void) {                                     // it is on its w
   sound_end();
   here.controls.to = 0;
   if (here.r) read_rested(here.r);
-  book.from = library_spot(book.id);
+  from_shelf();
   host.wish(UI_BARS, "1", (Rect){});
   az_wake();
 }
 void reader_close(void) {
   if (!reader_is_open()) return;
-  az_card_back(&book.card);
+  az_shuts(&book.out);
   closes();
 }
 void reader_end(void) {
@@ -437,7 +439,7 @@ static void open_draw(float a) {
   if (c <= .001f) return whole_draw(on.w, on.h, a);
   Rect to = stepped(c, &k);                                    // whole, and nothing on it is covered
   float round = (on.wide ? 20 : 46) * minf(c * 4, 1) * k;
-  ground_draw(c, c * 4);
+  ground_draw(c, 1);
   az_shadow((Rect){to.x, to.y + 8, to.w, to.h}, round, 24, fade(BLACK, (here.paper.dark ? .4f : .14f) * c));
   int card = az_card_begin();
   whole_draw(on.w, on.h, a);
@@ -450,47 +452,42 @@ static void over_draw(void) {
   marking_say();
   marking_draw();
   bar_draw(here.controls.at);
-  scrubber_draw(here.controls.at);
+  scrubber_draw(here.controls.at * (1 - panel_over()));
   pill(done.at, foot - 52, "Finished", "Back to library", AZ_CHECK, true, H_FINISHED);
   pill(way_back.at, over - 42, "Back to your page", NULL, AZ_RETURN, false, H_RETURN);
   notes_draw();
 }
 
-// The book it comes out of: as it stands on its shelf, then larger and larger while its front turns away. The page in it is this one, live. Pulled down, its front begins to come back.
+// The book it comes out of: as it stands on its shelf, then larger and larger while its front turns away. The page in it is this one, live, and answers from its first frame on.
 static AzCut place(void) {                                     // where the page is, between its place on the shelf and the whole screen, or under the finger
-  Rect f = book.from.r;
-  if (!book.from.there) f = (Rect){on.w * .06f, on.h * 1.02f, on.w * .88f, on.h * .88f};   // it stands nowhere that is seen: it comes from below
-  AzCut cut = az_card_cut(&book.card, on.w, on.h, f, 46, (Vec2){}, (Vec2){f.x, f.y}, maxf(f.w / on.w, f.h / on.h));
-  float k;
-  Rect to = stepped(back_by(), &k);
+  Rect f = book.out.from;
+  if (!book.out.there) f = (Rect){on.w * .06f, on.h * 1.02f, on.w * .88f, on.h * .88f};   // it stands nowhere that is seen: it comes from below
+  AzCut cut = az_card_cut(&book.out.card, on.w, on.h, f, 46, (Vec2){}, (Vec2){f.x, f.y}, maxf(f.w / on.w, f.h / on.h));
+  float k, c = back_by();
+  Rect to = stepped(c, &k);
   cut.cut = as_seen(cut.cut), cut.scale *= k, cut.move = (Vec2){to.x + cut.move.x * k, to.y + cut.move.y * k};
+  cut.round = maxf(cut.round * k, (on.wide ? 20 : 46) * minf(c * 4, 1) * k * ease(book.out.front.at, .93f, 1));   // as it comes off its book it is a sheet with corners of its own
   return cut;
 }
+static void flat_draw(const AzCut *cut) {                      // a sheet of paper, under the finger or from below
+  az_scene_skip();
+  az_cut_shade(cut, here.paper.dark ? 1 : .6f);
+  int card = az_card_begin();
+  whole_draw(on.w, on.h, 1);
+  az_cut_end(card, cut, here.paper.dark ? 1 : 0);
+}
 static void book_draw(AzCut cut, bool dark, bool light) {      // the last two: the app's own, for a book stands in its light, not in the paper's
-  float in = clampf(book.card.in.at, 0, 1), s = maxf(cut.scale, .001f), yaw = book.from.yaw * (1 - in);
-  Rect r = cut.cut;
+  float s = maxf(cut.scale, .001f);
   on.dark = dark;
   AzBook b = library_book(book.id);
   on.dark = here.paper.dark;
-  b.open = ease(in, .04f, .97f) * (1 - .30f * minf(az_card_away(&book.card, on.h) * 3, 1));
   b.paper = paper_color(1);
-  b.page = az_leaf_begin(r.w / s, r.h / s);
-  whole_draw(r.w / s, r.h / s, 1);
+  b.page = az_leaf_begin(cut.cut.w / s, cut.cut.h / s);
+  whole_draw(cut.cut.w / s, cut.cut.h / s, 1);
   az_leaf_end();
   bool paper_dark = on.dark;
   on.dark = dark, az_light = light;
-  float wide = r.w / cosf(yaw);                                // turned a little it is seen as wide as it stood there
-  r = (Rect){r.x - (wide - r.w) / 2, r.y, wide, r.h};
-  b.shape = r.w / maxf(r.h, 1);
-  float loose = ease(b.open, .7f, 1);                          // without its boards it is a sheet, and throws a sheet's shadow
-  az_shadow((Rect){r.x, r.y + 10, r.w, r.h}, 2, 28, fade(BLACK, (dark ? .6f : .22f) * loose));
-  int scene = az_scene_begin(on.w, on.h, library_room());
-  float high;
-  Pose p = az_book_on(&b, r, &high);
-  p.yaw = yaw, p.pitch = book.from.pitch * (1 - in);
-  az_book_shade(az_book(&b, p, high, 1), high * .06f, .8f * ease(in, 0, .3f) * (1 - loose));
-  az_scene_end();
-  az_scene_image((Rect){0, 0, on.w, on.h}, scene, 1);
+  az_opening_draw(&book.out, b, cut, on.w, on.h, library_room());
   on.dark = paper_dark, az_light = !paper_dark;
 }
 void reader_draw(void) {
@@ -506,24 +503,18 @@ void reader_draw(void) {
   if (in == 1) {
     az_scene_skip();
     open_draw(1);
-  } else if (az_still && !book.card.held && fabsf(book.card.y.at) < 1) {   // less motion: the paper comes, and then what is on it
+  } else if (az_still && !book.out.card.held && fabsf(book.out.card.y.at) < 1) {   // less motion: the paper comes, and then what is on it
     az_scene_skip();
-    az_fill((Rect){0, 0, on.w, on.h}, 0, paper_color(minf(book.card.in.at * 2, 1)));
-    if (book.card.in.at > .5f) open_draw(book.card.in.at * 2 - 1);
+    az_fill((Rect){0, 0, on.w, on.h}, 0, paper_color(minf(book.out.card.in.at * 2, 1)));
+    if (book.out.card.in.at > .5f) open_draw(book.out.card.in.at * 2 - 1);
   } else {
     AzCut cut = place();
-    if (back_by() > .001f) ground_draw(back_by(), back_by());   // the shelf is seen through it already
-    if (book.from.there) book_draw(cut, dark, light);
-    else {
-      az_scene_skip();
-      az_cut_shade(&cut, 1);
-      int card = az_card_begin();
-      whole_draw(on.w, on.h, 1);
-      az_cut_end(card, &cut, here.paper.dark ? 1 : 0);
-    }
+    if (back_by() > .001f) ground_draw(back_by(), clampf(back_by() * 2.5f, 0, 1));   // the shelf is gone before the page has stepped back
+    if (book.out.there && book.out.front.at < .95f) book_draw(cut, dark, light);
+    else flat_draw(&cut);
     az_unmark(before);
     if (stays) az_cover(false);
-    az_hot(cut.cut, H_FLIES, 0, NULL);                         // caught at any moment
+    az_hot(stays ? (Rect){0, 0, on.w, on.h} : cut.cut, H_FLIES, 0, NULL);   // opening, all of the screen is the page's already; on its way home it can be caught at any moment
   }
   if (stays) over_draw();
   else {
@@ -541,8 +532,8 @@ bool reader_step(float dt) {
   if (!book.on) return false;
   if (on.w <= 0) return true;
   begins();
-  bool moving = az_card_step(&book.card, dt);
-  if (book.card.in.to <= 0 && book.card.in.at < .004f && !book.card.held) return shut(), true;
+  bool moving = az_opening_step(&book.out, dt);
+  if (book.out.card.in.to <= 0 && book.out.card.in.at < .004f && !book.out.card.held) return shut(), true;
   if (here.r) {
     here_changed();
     ReadTypography t = typography();
@@ -594,91 +585,84 @@ bool reader_step(float dt) {
 
 // ---- a finger, or a mouse, on the page
 
-static struct {
-  enum { FREE, PAGED, SCROLLED, PULLED, NEARER, MISSED } with;
-  bool caught, moved;
-  double since;
-  float owed;                                                 // points it went before anything followed: caught up with as it goes on
-} hand;
+static double since;                                            // when it came down
+static bool stopped;                                            // it came down on a book that scrolled, and that was all it did
 
 static void turns(int way) {
   marking_end();
   if (here.now.scroll) scroll_go(way);
   else pages_go(way);
 }
+// A tap always counts, also while a page turns, while the book still opens, and one right after the other: only what a finger drags is caught by it.
 static void tapped(float x, float y) {
+  if (!reader_is_open()) return;
   if (panel_now()) return panel_close();
+  if (note_open()) return note_close();
   if (marks_shown()) return marking_end();
   if (!on.wide && here.controls.to > 0) return reader_controls(false);
   Stands s;
-  if (!hand.caught && here.r && stands_at(x, y, &s) && (notes_tap(&s, x, y) || marking_tap(&s, x, y))) return;
+  if (rests() && here.r && stands_at(x, y, &s) && (notes_tap(&s, x, y) || marking_tap(&s, x, y))) return;
   if (here.r) read_unmatch(here.r);
   float at = x / maxf(on.w, 1);
   if (here.r && !here.now.scroll && (at < ASIDE || at > 1 - ASIDE)) return turns((at < ASIDE) != here.now.backwards ? -1 : 1);
-  if (!hand.caught) reader_controls(here.controls.to <= 0);
+  reader_controls(here.controls.to <= 0);
 }
 static void take_card(const AzHand *h) {
   bool was = reader_is_open();
-  if (az_card_hand(&book.card, h, on.w, on.h)) {
-    if (was) closes();
+  if (az_card_hand(&book.out.card, h, on.w, on.h)) {
+    if (was) az_shuts(&book.out), closes();
   } else if (h->phase == AZ_UP && !was && h->speed.y < -64) {   // thrown back up on its way out
-    az_card_open(&book.card);
+    az_opens(&book.out);
     host.wish(UI_BARS, "", (Rect){});
   }
 }
-static void take_page(const AzHand *h) {
-  AzHand own = *h;
+static void take_turn(const AzHand *h) {
+  if (h->phase == AZ_TOUCH && marks_shown()) marking_end();
+  pages_hand(h);
+}
+static void take_nearer(const AzHand *h) { az_closer_hand(&closer, pages_bounds(), h); }
+// A book that scrolls has the finger at once: it stands still under it, as any list does.
+static void take_scroll(const AzHand *h) {
+  static bool away, moved;                                     // it is pulled back to its shelf
   if (h->phase == AZ_TOUCH) {
-    hand = (typeof(hand)){.since = h->t, .caught = here.now.scroll ? scroll_moves() : pages_move()};
+    since = h->t, away = moved = false, stopped = scroll_moves();
     marking_near(h->x, h->y);
-    if (here.now.scroll) scroll_hand(h);
-    else if (hand.caught) hand.with = PAGED, pages_hand(h);
-    if (!here.now.scroll && closer.how != CLOSER_RESTS) hand.with = NEARER, hand.caught = true, closer_hand(&closer, pages_bounds(), h);
+    return scroll_hand(h);
+  }
+  if (away) return take_card(h);
+  float x = h->x - h->x0, y = h->y - h->y0;
+  if (!moved && h->phase != AZ_GONE && hypotf(x, y) > (on.wide ? 8 : SLACK)) {
+    moved = true;
+    if (marks_shown()) marking_end();
+    bool sideways = fabsf(x) > fabsf(y), flat = scroll_zoom() < 1.03f;
+    AzHand own = *h;
+    own.phase = AZ_TOUCH, own.dx = own.dy = 0;
+    if (on.wide && flat) scroll_hand(&(AzHand){.phase = AZ_GONE});   // a mouse selects, and scrolls with its wheel
+    else if (flat && (sideways ? x > 0 && h->x0 < 24 : y > 0 && scroll_at_top())) return away = true, scroll_hand(&(AzHand){.phase = AZ_GONE}), take_card(&own);   // in from the side, or down from the top: back
+    else scroll_hand(&own);
     return;
   }
-  float x = h->x - h->x0, y = h->y - h->y0;
-  if (!hand.moved && h->phase != AZ_GONE && hypotf(x, y) > (on.wide ? 8 : SLACK)) {
-    hand.moved = true;
-    if (marks_shown()) marking_end();
-    own.phase = AZ_TOUCH, own.dx = own.dy = 0;
-    bool sideways = fabsf(x) > fabsf(y), flat = here.now.scroll ? scroll_zoom() < 1.03f : closer.z < 1.03f;
-    if (hand.with) {}
-    else if (on.wide && flat) {                                // a mouse selects, and scrolls with its wheel
-      hand.with = MISSED;
-      if (here.now.scroll) scroll_hand(&(AzHand){.phase = AZ_GONE});
-    }
-    else if (!here.now.scroll && !flat) hand.with = NEARER, closer_hand(&closer, pages_bounds(), &own);
-    else if (!sideways && y > 0 && !here.now.scroll) hand.with = PULLED, take_card(&own);
-    else if (here.now.scroll && flat && (sideways ? x > 0 && h->x0 < 24 : y > 0 && scroll_at_top())) hand.with = PULLED, scroll_hand(&(AzHand){.phase = AZ_GONE}), take_card(&own);   // in from the side, or down from the top: back
-    else if (here.now.scroll) hand.with = SCROLLED;
-    else if (sideways) hand.with = PAGED, hand.owed = x, pages_hand(&own);
-    else hand.with = MISSED;
-    own = *h;
-    if (hand.with == PAGED && !hand.caught) own.dx = 0;
-  } else if (hand.with == PAGED && hand.owed) {
-    float by = clampf(hand.owed, -fabsf(h->dx) / 4, fabsf(h->dx) / 4);
-    own.dx += by;
-    hand.owed -= by;
-  }
-  bool ends = h->phase >= AZ_UP, tap = h->phase == AZ_UP && !hand.moved && (on.wide || h->t - hand.since < TAPPED);
-  if (here.now.scroll && hand.with != PULLED && hand.with != MISSED && (hand.moved || ends)) scroll_hand(&own);
-  else if (hand.with == PAGED) pages_hand(&own);
-  else if (hand.with == PULLED) take_card(h);
-  else if (hand.with == NEARER) closer_hand(&closer, pages_bounds(), h);
-  if (tap) tapped(h->x, h->y);
+  bool ends = h->phase >= AZ_UP;
+  if (moved || ends) scroll_hand(h);
+  if (h->phase == AZ_UP && !moved && !stopped && (on.wide || h->t - since < TAPPED)) tapped(h->x, h->y);
 }
 static void take_picture(const AzHand *h) { picture_hand(h); }
 static void take_scrubber(const AzHand *h) { scrubber_hand(h); }
 
 AzGrab reader_grab(const AzHand *h) {
   int what = h->on.what;
-  if (h->way != AZ_AT_ONCE) return NULL;
-  if (what == H_FLIES) return take_card;
-  if (picture_open()) return what == H_PICTURE ? take_picture : NULL;
-  if (what == H_SCRUB) return take_scrubber;
-  if (what == H_SOUND) return note_open() ? NULL : sound_hand;
-  if (what != H_PAGE && what != H_LINK && what != H_THING) return NULL;
-  return note_open() ? NULL : take_page;
+  bool now = h->way == AZ_AT_ONCE, down = h->way == AZ_DOWNWARD || h->way == AZ_PULLED, sideways = h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD;
+  if (picture_open()) return now && what == H_PICTURE ? take_picture : NULL;
+  if (now && what == H_SCRUB) return take_scrubber;
+  if (note_open()) return NULL;
+  if (now && what == H_SOUND) return sound_hand;
+  if (what != H_PAGE && what != H_LINK && what != H_THING && what != H_FLIES) return NULL;
+  if (reader_is_open() && here.r && here.now.scroll && what != H_FLIES) return now ? take_scroll : NULL;
+  if (now) return marking_near(h->x, h->y), closer.how != AZ_CLOSER_RESTS && what != H_FLIES ? take_nearer : NULL;
+  if (!reader_is_open()) return h->way == AZ_CARRIED ? NULL : take_card;   // on its way back it can be caught, and thrown up again
+  if (!az_closer_flat(&closer)) return h->way == AZ_CARRIED ? NULL : take_nearer;
+  if (down) return take_card;
+  return sideways && here.r && !here.now.scroll ? take_turn : NULL;
 }
 bool reader_hold(AzHot h) {
   (void)h;
@@ -703,7 +687,7 @@ void reader_pinch(AzPhase phase, float scale, float x, float y) {
   }
   if (here.pdf) {
     if (here.now.scroll) scroll_pinch(phase, scale, x, y);
-    else closer_pinch(&closer, pages_bounds(), phase, scale, x, y);   // also one that is still on its way
+    else az_closer_pinch(&closer, pages_bounds(), phase, scale, x, y);   // also one that is still on its way
     return;
   }
   static int steps;                                            // a book's words grow under two fingers, a size at a time
@@ -764,10 +748,24 @@ void reader_act(AzHot h, float x, float y) {
   case H_RETURN:
     if (here.r) read_go_back(here.r);
     break;
-  case H_PAGE: reader_controls(here.controls.to <= 0); break;  // a screen reader's
-  case H_LINK: notes_link(h.n); break;
+  case H_FLIES:
+    if (!reader_is_open()) {                                   // touched on its way home, it is opened again
+      az_opens(&book.out);
+      library_hide(book.id);
+      host.wish(UI_BARS, "", (Rect){});
+      break;
+    }
+    [[fallthrough]];
+  case H_PAGE:
+    if (on.wide || az_hand_lasted() < TAPPED) tapped(x, y);    // longer than that a finger rests, and means words
+    break;
+  case H_LINK:
   case H_THING:
-  case H_SOUND: notes_thing(h.n); break;
+  case H_SOUND:
+    if (!on.wide && (here.controls.to > 0 || marks_shown())) return tapped(x, y);
+    if (h.what == H_LINK) notes_link(h.n);
+    else notes_thing(h.n);
+    break;
   case H_TINT:
   case H_MARK_OUT:
   case H_COPY:

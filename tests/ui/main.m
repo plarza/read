@@ -149,8 +149,9 @@ static AzOut frame(void) { // with the lock held
 static void stand(void) { // one frame, not seen
   az_lock(), frame(), az_unlock();
 }
+static bool keyboard = true;                                    // a phone's comes up while something is typed, as high as the system's
 static void run(double seconds) {
-  for (int n = (int)(seconds * 120 + .5); n--;) az_lock(), now += 1 / 120.0, app.step ? app.step(1 / 120.f, now) : false, az_unlock();
+  for (int n = (int)(seconds * 120 + .5); n--;) az_lock(), now += 1 / 120.0, az_keyboard_goes(keyboard && !windowed && az_typing() ? 328 : 0), app.step ? app.step(1 / 120.f, now) : false, az_unlock();
 }
 static id<MTLTexture> target(MTLStorageMode mode) {
   MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W * K height:H * K mipmapped:NO];
@@ -590,6 +591,7 @@ static bool leaves(const char *label) {
   return label && (!strcmp(label, "Page") || !strncmp(label, "Add", 3) || !strncmp(label, "Share", 5) || !strncmp(label, "Look Up", 7) || !strncmp(label, "Translate", 9));
 }
 static int robot(int steps, int only) {
+  keyboard = false;                                             // it is the system's, and gone once one comes back: that isn't what is looked at
   static const struct {
     bool wide;
     float w, h;

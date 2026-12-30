@@ -45,7 +45,6 @@ void pages_draw(float alpha);
 void pages_hand(const AzHand *h);
 bool pages_go(int way);                                         // a turn; false: the book ends there
 void pages_go_far(bool end);                                    // to the chapter's first page or its last, or on to the next one's
-bool pages_move(void);
 void pages_wheel(AzWheel how, float dx, float dy);
 int pages_stand(Stands *out, int most);
 bool pages_where(const ReadLeaf *l, Stands *out);               // also while they move
@@ -67,23 +66,9 @@ bool scroll_wheel(AzWheel how, float dx, float dy);             // sideways, whe
 float scroll_zoom(void);
 bool scroll_at_top(void);                                       // where the book begins: pulled down from here it goes back to its shelf
 
-// ---- anything looked at closer: a PDF's page, a picture (turning.c)
-typedef struct {
-  float z, x, y;                                                // so many times as large, and where its corner is then, from where it is at 1
-  enum { CLOSER_RESTS, CLOSER_PINCHED, CLOSER_DRAGGED, CLOSER_GOES } how;
-  Vec2 focus, was, to;
-  float z0, z1;
-  Spring there;
-  AzScroll pan[2];
-} Closer;
-typedef struct { Rect thing, seen; } Bounds;                     // where it stands at 1, and where it may be seen
-Bounds pages_bounds(void);
-void closer_pinch(Closer *c, Bounds b, AzPhase phase, float scale, float x, float y);
-void closer_hand(Closer *c, Bounds b, const AzHand *h);
-void closer_by(Closer *c, Bounds b, float dx, float dy);
-void closer_to(Closer *c, Bounds b, float z, float x, float y); // in a moment, about there
-bool closer_step(Closer *c, Bounds b, float dt);
-extern Closer closer;                                           // the page's
+// ---- a page looked at closer (turning.c)
+AzCloserIn pages_bounds(void);
+extern AzCloser closer;                                         // the page's
 
 // ---- the slider (scrubber.c)
 void scrubber_draw(float in);                                   // 0 to 1: how far it has come

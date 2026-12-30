@@ -7,8 +7,6 @@ enum { H_TAB = H_PANEL, H_LINE, H_MARKED, H_MARK_TINT, H_MARK_AWAY, H_FIELD, H_F
 uint64_t book_number(void);                                       // which one is open: a number of its own, where a pointer may be another's by now
 void go_and_read(void);                                         // something was chosen: the panel goes, and the page is there to be read
 float row_type(void);                                           // how large the words of a row are: a finger's, or a mouse's
-void tabs(Rect r, const char *const *names, int n, int on_, Spring *at, float alpha, int what);   // one of a few, on a track
-bool tabs_step(Spring *at, int on_, float dt);
 void nothing(Rect r, AzIcon icon, const char *words, float alpha);
 float card_head(void);                                          // so far under its upper edge what is on it begins
 void percent_text(char out[8], double progress);                // begun is never 0%

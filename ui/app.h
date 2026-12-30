@@ -117,6 +117,7 @@ bool panel_hold(AzHot h);
 AzGrab panel_grab(const AzHand *h);
 bool panel_key(int key, bool command);
 int panel_layers(AzLayer *out, int most);
+float panel_over(void);                                         // the same for a phone's sheet: what stands at the page's foot makes way for it
 float panel_beside(void);                                       // 0 to 1: how far its card has come beside the page; 0 on a phone
 float panel_top(void);
 float panel_covers(void);                                       // so much of the screen's right side its card takes just now, as it comes and goes: the page may make way. 0 on a phone
@@ -140,6 +141,7 @@ void settings_open(const char *page);
 void settings_frame(void);
 bool settings_step(float dt);
 void settings_act(AzHot h, float x);                            // what is drawn here on the menu's own rows: from H_FIRST + 16
+AzGrab settings_grab(const AzHand *h);
 AzValue settings_value(int what, int n);
 void settings_typed(const char *id, const char *text, bool done);
 

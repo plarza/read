@@ -307,7 +307,7 @@ static void opened(const char *p) {
 // ---- how the apps look: the theme on a track, and the colours as they are
 
 enum { H_THEME = H_FIRST + 16, H_COLOUR, H_MIXED };
-static Spring at_theme = {-1, 0, 0};
+static AzTabs themes_;
 static bool mixing;                                           // a colour of his own: all of them stand under the others
 static Rect hues;
 static void colour_set(uint32_t to) {
@@ -327,7 +327,7 @@ static float theme_draw(Rect r, float alpha, bool draw) {
   static const char *const names[] = {"System", "Light", "Dark", "Black"};
   float high = on.wide ? 50 : 58, track = on.wide ? 32 : 38;
   if (!draw) return high;
-  tabs((Rect){r.x + 12, r.y + (high - track) / 2, r.w - 24, track}, names, on.wide ? 4 : 3, theme_now(), &at_theme, alpha, H_THEME);
+  az_tabs(&themes_, (Rect){r.x + 12, r.y + (high - track) / 2, r.w - 24, track}, names, on.wide ? 4 : 3, theme_now(), alpha, H_THEME);
   return high;
 }
 static float colour_draw(Rect r, float alpha, bool draw) {
@@ -378,6 +378,17 @@ void settings_act(AzHot h, float x) {
   else if (h.what == H_MIXED) colour_set(hue_at((x - hues.x - 11) / fmaxf(hues.w - 22, 1)));
   dirty = true;
 }
+static void along(const AzHand *h) {
+  int to = az_tabs_hand(&themes_, h);
+  if (to >= 0) settings_act((AzHot){.what = H_THEME, .n = to}, 0);
+}
+static void mixes(const AzHand *h) {                           // the colour under the finger, as it goes
+  if (h->phase != AZ_GONE) settings_act((AzHot){.what = H_MIXED}, h->x);
+}
+AzGrab settings_grab(const AzHand *h) {
+  if (h->on.what == H_THEME) return az_tabs_take(&themes_, h) ? along : NULL;
+  return h->on.what == H_MIXED && (on.wide ? h->way == AZ_AT_ONCE : h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD) ? mixes : NULL;
+}
 AzValue settings_value(int what, int n) {
   bool is = what == H_THEME ? n == theme_now() : what == H_COLOUR && n == (colour_now() < 0 ? COLOURS : colour_now());
   return what == H_THEME || what == H_COLOUR ? (AzValue){.kind = AZ_SWITCH, .on = is} : (AzValue){};
@@ -408,8 +419,8 @@ void settings_open(const char *p) {
   if (p && *p) az_menu_open(p, IS(p, "account") ? "Account" : p);
 }
 bool settings_step(float dt) {
-  if (!az_menu_is_open()) return at_theme.at = (float)theme_now(), mixing = false;
-  return tabs_step(&at_theme, theme_now(), dt);
+  if (!az_menu_is_open()) return themes_.at.at = (float)theme_now(), mixing = false;
+  return az_tabs_step(&themes_, theme_now(), dt);
 }
 void settings_frame(void) {
   static const ReadShelves *was;                              // only told apart by it, never looked into

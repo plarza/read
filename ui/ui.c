@@ -229,12 +229,19 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   if (on.first) open_what_was_left(), frames = 1;
   sheets_frame();
   float page = clampf(reader_in(), 0, 1);
-  library_draw(page);
+  if (page > 0 && page < 1 && !az_still) {                     // it steps back as a book comes out of it
+    float k = 1 - .06f * page;
+    az_fill((Rect){0, 0, w, h}, 0, role(GROUND));
+    int under = az_card_begin();
+    library_draw(page);
+    az_card_end(under, (Rect){w * (1 - k) / 2, h * (1 - k) / 2, w * k, h * k}, 0, k, (Vec2){w * (1 - k) / 2, h * (1 - k) / 2});
+    az_fill((Rect){0, 0, w, h}, 0, fade(BLACK, (on.dark ? .40f : .12f) * page));
+  } else library_draw(page);
   if (page > 0) reader_draw();
   panel_draw();
   question_draw();
   on.first = false;
-  az_say_over((on.w - panel_covers()) / 2, az_typing() && !on.wide ? on.h * .5f : on.h - on.foot - (on.wide ? 32 : 72), false);
+  az_say_over((on.w - panel_covers()) / 2, on.h - (on.wide ? 32 : maxf(on.foot + 72, az_keyboard() + 88)), false);
 }
 
 // ---- whose it is
@@ -258,6 +265,7 @@ static bool hold(AzHot h) {
 }
 static AzGrab grab(const AzHand *h) {
   if (!library || question_on()) return NULL;
+  if (h->on.what >= H_FIRST) return settings_grab(h);
   if (panel_now()) return panel_grab(h);
   return reader_is_open() || of_reader(h->on.what) ? reader_grab(h) : library_grab(h);   // a book on its way back to its shelf can be caught
 }

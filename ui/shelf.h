@@ -46,7 +46,7 @@ void shelf_menu(int n);
 void shelf_show(const char *id);                                // on a phone its name comes into sight
 void open_book(const char *id, int part, ReadSpan span);
 int books_begin(Room *r);                                       // a scene over the whole screen for books that stand flat on it: `middle` of what they stand in
-typedef struct { const ReadBook *book; float x, foot, high, raised, pressed, deep; } Stand;   // x: its left edge; deep: the board it is on, or 0
+typedef struct { const ReadBook *book; float x, foot, high, raised, pressed; } Stand;   // x: its left edge
 int book_stand(const Stand *s, float alpha);                    // in that scene
 void book_badge(const ReadBook *b, Rect front, float alpha);
 

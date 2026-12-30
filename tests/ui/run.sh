@@ -16,10 +16,10 @@ mkdir -p "$OUT"
 # One builds at a time in a folder; the others wait for it, and then there is nothing left to do. Each runs a copy of its own.
 lockf -k "$OUT/lock" sh -ec '[ "$1/ui.metallib" -nt "$ENGINE/gen/ui.metal" ] && [ "$1/scene.metallib" -nt "$ENGINE/gen/scene.metal" ] || "$ENGINE/shaders.sh" macosx "$1"
   mkdir -p build/compiled; find build/compiled -mmin +480 -delete
-  [ ! -d build/invented ] || find build/invented -maxdepth 1 -name "library-*" -mmin +64 -exec rm -rf {} +   # made anew now and then: by the core as it is now
+  [ ! -d build/invented ] || find build/invented -maxdepth 1 -name "library-*" -mmin +64 -exec rm -rf {} + 2>/dev/null || true   # made anew now and then: by the core as it is now
   make -s -k -j"${JOBS:-2}" -C tests/ui OUT="$1" SAN="$2" ENGINE="$ENGINE" AZA="$AZA" all; cp -c "$1/main" "$1/main.$3"' - "$OUT" "$SAN" $$
 [ "$1" != build ] || { rm -f "$OUT/main.$$"; exit 0; }
-trap 'rm -rf "$OUT/main.$$" "$OUT/run.$$"*; find "$HOME/Library/Preferences" -maxdepth 1 -name "network.aza.read.tests.*" -mmin +64 -delete' EXIT; trap 'exit 130' INT TERM
+trap 'rm -rf "$OUT/main.$$" "$OUT/run.$$"*; find "$HOME/Library/Preferences" -maxdepth 1 -name "network.aza.read.tests.*" -mmin +64 -delete 2> /dev/null || true' EXIT; trap 'exit 130' INT TERM
 export SHADERS="$OUT" WORK="$OUT/run.$$" BOOKS="$PWD/.build/books" MADE="$PWD/build/invented" ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}"
 [ -f .build/books/large.pdf ] || python3 bench/books.py .build/books novel small rtl german pdf
 # Each on its own device or size, some beside each other; what they say comes in order.

@@ -80,7 +80,7 @@ void search_changed(void) {                                   // a book came, or
 
 static float left_edge(void) { return on.wide ? library_left() + fmaxf(28, (on.w - library_left() - 760) / 2) : on.left; }
 static float width(void) { return on.wide ? fminf(760, on.w - library_left() - 56) : on.w - on.left - on.right; }
-static float list_top(void) { return head_high() + 4; }
+static float list_top(void) { return on.wide ? head_high() + 4 : on.top + 8; }
 static const float BOOK_ROW = 68, HEAD_ROW = 40, GROUP_ROW = 76, NOTE_ROW = 56;
 static int lines(void) { return width() > 640 ? 1 : 2; }
 static float hit_row(void) { return (float)lines() * 22 + 20; }
@@ -167,9 +167,9 @@ static struct { char id[96]; Rect r; } stood[64];
 static int stood_n;
 void search_draw(float whole) {
   lay_out();
-  float in = search_in(), a = whole * ease(in, .15f, 1), left = left_edge(), w = width(), y0 = list_top() - list.at, x = left + (on.wide ? 12 : 20), right = left + w - (on.wide ? 12 : 20);
+  float in = search_in(), a = whole * ease(in, on.wide ? .15f : .35f, 1), left = left_edge(), w = width(), y0 = list_top() - list.at, x = left + (on.wide ? 12 : 20), right = left + w - (on.wide ? 12 : 20);
   Rect all = {library_left(), 0, on.w - library_left(), on.h};
-  az_fill(all, 0, fade(role(GROUND), ease(in, 0, .6f) * whole));
+  az_fill(all, 0, fade(role(GROUND), ease(in, 0, on.wide ? .6f : .45f) * whole));   // the one is gone before the other comes: two lists are never read through each other
   if (open_) az_cover(false);
   int first, last;
   seen_rows(y0, &first, &last);
@@ -236,14 +236,18 @@ void search_draw(float whole) {
   }
   az_scene_image((Rect){0, 0, on.w, on.h}, scene, a);
   az_unclip();
-  if (open_) az_scroll_area(&list, (Rect){library_left(), list_top(), on.w - library_left(), on.h - list_top()}, rows_end + list_top() + on.foot + 24 - on.h);
+  if (open_) az_scroll_area(&list, (Rect){library_left(), list_top(), on.w - library_left(), on.h - list_top()}, rows_end + list_top() + (on.wide ? on.foot + 24 : on.h - search_rect().y + 16) - on.h);
   Rect strip = {library_left(), 0, on.w - library_left(), list_top() + 14};
-  float solid = head_high() - 4;
+  float solid = list_top() - 8;
   az_fill((Rect){strip.x, 0, strip.w, solid}, 0, fade(role(GROUND), a));
   az_gradient((Rect){strip.x, solid, strip.w, strip.h - solid}, 0, fade(role(GROUND), a), fade(role(GROUND), 0), 0, 1);
+  if (on.wide) return;
+  float under = search_rect().y + 24;                          // and at the field it ends as softly
+  az_gradient((Rect){0, under - 56, on.w, 56}, 0, fade(role(GROUND), 0), fade(role(GROUND), a), 0, 1);
+  az_fill((Rect){0, under, on.w, on.h - under}, 0, fade(role(GROUND), a));
 }
 
-// The field: at the foot of a phone, and at its head once it is used; in a window it stays where it is.
+// The field: at the foot of a phone, by the thumb, and on the keyboard once it is used; in a window it stays where it is.
 Rect search_rect(void) {
   if (!mine->count && !open_) return (Rect){};
   if (on.wide) {
@@ -252,8 +256,8 @@ Rect search_rect(void) {
     float wide = find_wide(right - x);
     return (Rect){right - wide, head_high() / 2 - 17, wide, 34};
   }
-  float in = clampf(sheet.in.at, 0, 1.02f), foot = on.h - fmaxf(on.foot - 8, 12) - 48, side = mixf(20, 16, in);
-  Rect r = {on.left + side, mixf(foot, on.top + 4, in), on.w - on.left - on.right - 2 * side, mixf(48, 44, in)};
+  float side = 20 - 8 * clampf(az_keyboard() / 128, 0, 1);
+  Rect r = {on.left + side, on.h - fmaxf(fmaxf(on.foot - 8, 12), az_keyboard() + 10) - 48, on.w - on.left - on.right - 2 * side, 48};
   if (r.w > 560) r.x += (r.w - 560) / 2, r.w = 560;
   return r;
 }
