@@ -1,11 +1,12 @@
 #!/bin/sh
-# docs/showcase.webp: Read in a window and on two phones, drawn without either, on invented books.
+# docs/showcase.webp: Read in a window and on two phones, drawn without either, on real books.
 set -eu
 cd "$(dirname "$0")/.."
 out=build/showcase; rm -rf "$out"; mkdir -p "$out"
-tests/ui/run.sh do "wait 1" "$out/window.png" 1280x788
-tests/ui/run.sh do "open 0; wait 2" "$out/page.png" phone
-tests/ui/run.sh do "wheel 0 240 200 500; wait 2" "$out/library.png" phone dark
+bench/shelf.sh .build/shelf
+tests/ui/run.sh do "wait 1" "$out/window.png" 1280x788 real
+tests/ui/run.sh do "open 0; wait 2" "$out/page.png" phone real
+tests/ui/run.sh do "wheel 0 240 200 500; wait 2" "$out/library.png" phone dark real
 cut() { # picture, radius, width of its rim: its corners taken off, a rim as a phone's round it
   set -- "$1" "$2" "$3" $(magick identify -format '%w %h' "$out/$1.png")
   magick "$out/$1.png" \( -size "$4x$5" xc:black -fill white -draw "roundrectangle 0,0 $(($4 - 1)),$(($5 - 1)) $2,$2" \) -alpha off -compose CopyOpacity -composite "$out/$1-cut.png"

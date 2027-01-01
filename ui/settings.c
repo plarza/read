@@ -45,6 +45,8 @@ static void short_id(char out[24], const char *id) {          // 9557 a8a8 b00e 
 
 static AzRow rows[64];
 static int count;
+static float theme_high(void);
+static float colour_high(void);
 static AzRow *row(AzRowKind kind, const char *id, const char *title) {
   AzRow *r = rows + (count < 64 ? count++ : 63);
   *r = (AzRow){.kind = kind, .id = id, .title = title, .value = "", .detail = "", .art = ""};
@@ -112,8 +114,8 @@ static void first_page(void) {
   head("Sync and storage");
   sync_rows();
   head("Appearance");
-  row(AZ_ROW_OWN, "theme", "Theme");
-  row(AZ_ROW_OWN, "colour", "Colour");
+  row(AZ_ROW_DRAWN, "theme", "Theme")->high = theme_high();
+  row(AZ_ROW_DRAWN, "colour", "Colour")->high = colour_high();
   if (!on.wide) row(AZ_ROW_TOGGLE, "haptics", "Haptics")->on = read_pref_on("haptics", true);
   head("");
   value("Version", version());
@@ -323,17 +325,16 @@ static uint32_t hue_at(float h) {                             // from red round 
   Color a = RGB(round[(int)fminf(at, 8)]), b = RGB(round[(int)fminf(at, 8) + 1]);
   return (uint32_t)lroundf(mixf(a.r, b.r, t) * 255) << 16 | (uint32_t)lroundf(mixf(a.g, b.g, t) * 255) << 8 | (uint32_t)lroundf(mixf(a.b, b.b, t) * 255);
 }
-static float theme_draw(Rect r, float alpha, bool draw) {
+static float theme_high(void) { return on.wide ? 50 : 58; }
+static void theme_draw(Rect r, float alpha) {
   static const char *const names[] = {"System", "Light", "Dark", "Black"};
-  float high = on.wide ? 50 : 58, track = on.wide ? 32 : 38;
-  if (!draw) return high;
+  float high = theme_high(), track = on.wide ? 32 : 38;
   az_tabs(&themes_, (Rect){r.x + 12, r.y + (high - track) / 2, r.w - 24, track}, names, on.wide ? 4 : 3, theme_now(), alpha, H_THEME);
-  return high;
 }
-static float colour_draw(Rect r, float alpha, bool draw) {
+static float colour_high(void) { return mixing || colour_now() < 0 ? 104 : 62; }   // with the strip of all colours, or without
+static void colour_draw(Rect r, float alpha) {
   int now = colour_now(), n = COLOURS + 1;
   bool strip = mixing || now < 0;
-  if (!draw) return strip ? 104 : 62;
   float wide = (r.w - 16) / (float)n, y = r.y + 31;
   for (int i = 0; i < n; i++) {
     float x = r.x + 8 + ((float)i + .5f) * wide, big = fminf(30, wide - 8) * (az_over((Rect){x - wide / 2, y - 24, wide, 48}) ? 1.08f : 1) * (1 - .12f * az_sprung(H_COLOUR, i)), ring = az_raised(H_COLOUR, i, i == COLOURS ? now < 0 : i == now);
@@ -349,7 +350,7 @@ static float colour_draw(Rect r, float alpha, bool draw) {
     if (ring > .01f) az_stroke((Rect){c.x - 4, c.y - 4, big + 8, big + 8}, big / 2 + 4, 2, fade(role(INK), ring * alpha));
     if (alpha > .9f) az_hot((Rect){x - wide / 2, y - 24, wide, 48}, H_COLOUR, i, i < COLOURS ? colours[i].name : "Another colour");
   }
-  if (!strip) return 62;
+  if (!strip) return;
   hues = (Rect){r.x + 18, r.y + 66, r.w - 36, 22};
   int card = az_card_begin();
   for (int k = 0; k < 9; k++) az_gradient((Rect){hues.x + hues.w * (float)k / 9, hues.y, hues.w / 9 + 1 / on.scale, hues.h}, 0, fade(RGB(hue_at((float)k / 9)), alpha), fade(RGB(hue_at((float)(k + 1) / 9)), alpha), 1, 0);
@@ -368,9 +369,13 @@ static float colour_draw(Rect r, float alpha, bool draw) {
     az_fill((Rect){x - 10, hues.y + 1, 20, 20}, 10, fade(RGB(on.accent), alpha));
   }
   if (alpha > .9f) az_hot((Rect){hues.x - 6, hues.y - 11, hues.w + 12, 44}, H_MIXED, 0, "Another colour");
-  return 104;
 }
-static float own(const char *id, Rect r, float alpha, bool draw) { return IS(id, "theme") ? theme_draw(r, alpha, draw) : colour_draw(r, alpha, draw); }
+static void own(const char *page, const char *id, Rect r, float alpha, bool live) {
+  (void)page;
+  if (!live) alpha = fminf(alpha, .5f);                       // nothing on it is touched then
+  if (IS(id, "theme")) theme_draw(r, alpha);
+  else colour_draw(r, alpha);
+}
 void settings_act(AzHot h, float x) {
   if (h.what == H_THEME) read_pref_set("appearance", themes[h.n].key), theme_changed(), az_felt(AZ_TICK);
   else if (h.what == H_COLOUR && h.n < COLOURS) mixing = false, colour_set(colours[h.n].hex);
@@ -427,7 +432,7 @@ void settings_frame(void) {
   static double made;
   az_menu_ask = opened;
   az_menu_did = did;
-  az_menu_own = own;
+  az_menu_drawn = own;
   az_menu_picture = picture;
   az_menu_accent = role(ACCENT);
   if (begins) begins = false, sign_in(true);

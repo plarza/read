@@ -175,7 +175,7 @@ void reader_open(const char *id, const char *anchor, int32_t part, ReadSpan span
   az_copy_text(book.to.anchor, sizeof book.to.anchor, anchor ? anchor : "");
   book.to.set = anchor || part >= 0;
   az_type_end();
-  az_opens(&book.out);
+  az_book_opens(&book.out);
   library_hide(book.id);
   if (!on.wide) here.controls.to = 0;
   host.wish(UI_BARS, "", (Rect){});
@@ -197,7 +197,7 @@ static void closes(void) {                                     // it is on its w
 }
 void reader_close(void) {
   if (!reader_is_open()) return;
-  az_shuts(&book.out);
+  az_book_shuts(&book.out);
   closes();
 }
 void reader_end(void) {
@@ -486,16 +486,16 @@ static void book_draw(AzCut cut, bool dark, bool light) {      // the last two: 
   whole_draw(cut.cut.w / s, cut.cut.h / s, 1);
   az_leaf_end();
   bool paper_dark = on.dark;
-  on.dark = dark, az_light = light;
+  on.dark = dark, az_skin_plain(light);
   az_opening_draw(&book.out, b, cut, on.w, on.h, library_room());
-  on.dark = paper_dark, az_light = !paper_dark;
+  on.dark = paper_dark, az_skin_plain(!paper_dark);
 }
 void reader_draw(void) {
   if (!book.on) return;
   begins();
   here_changed();
   bool dark = on.dark, light = az_light, stays = reader_is_open();
-  on.dark = here.paper.dark, az_light = !on.dark;
+  on.dark = here.paper.dark, az_skin_plain(!on.dark);
   stepped(back_by(), &here.scale);
   float in = reader_in();
   AzMark before = az_mark();
@@ -523,7 +523,7 @@ void reader_draw(void) {
     over_draw();                                               // on its way off the screen, and nothing on it is touched
     az_unmark(before);
   }
-  on.dark = dark, az_light = light;
+  on.dark = dark, az_skin_plain(light);
 }
 
 // ---- a frame
@@ -610,9 +610,9 @@ static void tapped(float x, float y) {
 static void take_card(const AzHand *h) {
   bool was = reader_is_open();
   if (az_card_hand(&book.out.card, h, on.w, on.h)) {
-    if (was) az_shuts(&book.out), closes();
+    if (was) az_book_shuts(&book.out), closes();
   } else if (h->phase == AZ_UP && !was && h->speed.y < -64) {   // thrown back up on its way out
-    az_opens(&book.out);
+    az_book_opens(&book.out);
     host.wish(UI_BARS, "", (Rect){});
   }
 }
@@ -750,7 +750,7 @@ void reader_act(AzHot h, float x, float y) {
     break;
   case H_FLIES:
     if (!reader_is_open()) {                                   // touched on its way home, it is opened again
-      az_opens(&book.out);
+      az_book_opens(&book.out);
       library_hide(book.id);
       host.wish(UI_BARS, "", (Rect){});
       break;

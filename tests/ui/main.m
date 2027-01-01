@@ -7,6 +7,7 @@
 #import <sys/clonefile.h>
 #define Rect AzRect
 #include "app.h"
+#include "editor.h"
 #include "robot.h"
 #undef Rect
 #include "invented.h"
@@ -72,24 +73,61 @@ static void lived_in(ReadLibrary *l) { // some read, some marked, some on shelve
 // Made once for each number of books, and copied for each run, which takes nothing: they are the same bytes. Those of a number under 24 are the first few of the invented ones, with
 // nothing done to them yet; over 256 the rest are small.
 static bool oddly;                                              // the books are those that aren't as books are
+static bool really;                                             // real ones, of philosophy and science, for pictures (bench/shelf.sh)
+// Where somebody is in them. The one before is read after the one under it, so the first is what is read now.
+static const struct { const char *title; int part; double progress; const char *chapter; bool done; } reads[] = {
+    {"Meditations", 5, .16, "Book IV", false},         {"Relativity", 9, .22, "", false},
+    {"Origin of Species", 7, .42, "", false},          {"Tractatus", 4, .64, "", false},
+    {"Walden", 6, 1, "", true},                        {"Problems of Philosophy", 6, 1, "", true},
+    {"Chemical History", 3, .12, "", false},                    {"Tao Te Ching", 4, 1, "", true},
+};
+static void studied(ReadLibrary *l) {
+  const ReadShelves *s = read_library(l);
+  char mind[37] = "", nature[37] = "";
+  read_add_shelf(l, "Philosophy", NULL, mind), read_add_shelf(l, "Science", NULL, nature);
+  static const char *const sciences[] = {"Faraday", "Einstein", "Darwin"};
+  for (int k = 0; k < s->count; k++) {
+    bool science = false;
+    for (int i = 0; i < 3; i++) science |= strstr(s->books[k].author, sciences[i]) != NULL;
+    read_put_on_shelf(l, s->books[k].id, science ? nature : mind, true);
+  }
+  for (int i = (int)(sizeof reads / sizeof *reads); i--;)
+    for (int k = 0; k < s->count; k++) {
+      if (!strstr(s->books[k].title, reads[i].title)) continue;
+      char a[64];
+      snprintf(a, sizeof a, "epubcfi(/6/%d!/4/2/1:0)", 2 * reads[i].part + 2);
+      read_keep_place(l, s->books[k].id, aza_str(a), reads[i].progress, aza_str(reads[i].chapter), reads[i].done);
+      usleep(4000);
+      break;
+    }
+  aza_snap_drop(s);
+}
 static void library_open(void) {
-  int n = oddly ? made_odd_count : made_count;
-  NSString *made = [NSString stringWithFormat:@"%s/library-%s%d", getenv("MADE") ?: "build/invented", oddly ? "odd-" : "", n], *mine = [work stringByAppendingString:@"-library"];
+  NSArray<NSString *> *real = nil;
+  NSString *shelf = @(getenv("SHELF") ?: ".build/shelf");
+  if (really) {
+    real = [[[NSFileManager.defaultManager contentsOfDirectoryAtPath:shelf error:nil] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"self endswith '.epub'"]]
+        sortedArrayUsingSelector:@selector(compare:)];
+    if (!real.count) printf("no books in %s: bench/shelf.sh brings them\n", shelf.UTF8String), exit(1);
+  }
+  int n = really ? (int)real.count : oddly ? made_odd_count : made_count;
+  NSString *made = [NSString stringWithFormat:@"%s/library-%s%d", getenv("MADE") ?: "build/invented", really ? "real-" : oddly ? "odd-" : "", n], *mine = [work stringByAppendingString:@"-library"];
   if (![NSFileManager.defaultManager fileExistsAtPath:made]) {
     NSString *half = [made stringByAppendingFormat:@".%d", getpid()];
     ReadLibrary *l = library_at(half);
     static const char *const others[] = {"novel.epub", "german.epub", "japanese.epub", "arabic.epub", "mixed.epub", "large.pdf"};
     adding = n;
     for (int i = 0; i < n; i++) @autoreleasepool {
-      const char *f = oddly ? made_odd(i) : i < 256 ? made_book(i) : made_small(i);
+      const char *f = really ? strdup([shelf stringByAppendingPathComponent:real[i]].UTF8String) : oddly ? made_odd(i) : i < 256 ? made_book(i) : made_small(i);
       read_add(l, f, added, (void *)f);
     }
-    for (int i = 0; !oddly && n >= 24 && i < 6; i++) {
+    for (int i = 0; !oddly && !really && n >= 24 && i < 6; i++) {
       NSString *f = [NSString stringWithFormat:@"%s/%s", getenv("BOOKS") ?: ".build/books", others[i]];
       if ([NSFileManager.defaultManager fileExistsAtPath:f]) adding++, read_add(l, strdup(f.UTF8String), added, (void *)others[i]);
     }
     for (int i = 0; adding > 0 && i < 24000; i++) usleep(10000);
-    if (!oddly && n >= 24) lived_in(l);
+    if (really) studied(l);
+    else if (!oddly && n >= 24) lived_in(l);
     read_library_flush(l, 4096), read_library_close(l);
     rename(half.UTF8String, made.UTF8String), rename([half stringByAppendingString:@"-caches"].UTF8String, [made stringByAppendingString:@"-caches"].UTF8String);
   }
@@ -151,7 +189,7 @@ static void stand(void) { // one frame, not seen
 }
 static bool keyboard = true;                                    // a phone's comes up while something is typed, as high as the system's
 static void run(double seconds) {
-  for (int n = (int)(seconds * 120 + .5); n--;) az_lock(), now += 1 / 120.0, az_keyboard_goes(keyboard && !windowed && az_typing() ? 328 : 0), app.step ? app.step(1 / 120.f, now) : false, az_unlock();
+  for (int n = (int)(seconds * 120 + .5); n--;) az_lock(), now += 1 / 120.0, az_keyboard_is(keyboard && !windowed && az_typing() ? 328 : 0, true), app.step ? app.step(1 / 120.f, now) : false, az_unlock();
 }
 static id<MTLTexture> target(MTLStorageMode mode) {
   MTLTextureDescriptor *t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:W * K height:H * K mipmapped:NO];
@@ -272,14 +310,14 @@ static bool open_title(const char *title) { // by a touch where it is in sight, 
   bool found = false;
   az_lock();
   for (int k = 0; k < s->count && !found; k++)
-    if (!strcmp(s->books[k].title, title)) found = true, reader_open(s->books[k].id, NULL, -1, (ReadSpan){});
+    if (!strcmp(s->books[k].title, title) || (really && strstr(s->books[k].title, title))) found = true, reader_open(s->books[k].id, NULL, -1, (ReadSpan){});
   az_unlock();
   if (!found)
     for (int k = printf("  no book here is called “%s”, but:\n", title) * 0; k < s->count; k++) printf("    %s\n", s->books[k].title);
   aza_snap_drop(s);
   return found;
 }
-static bool open_book(int i) { return open_title(made_title(i)); }
+static bool open_book(int i) { return open_title(really ? reads[i & 7].title : made_title(i)); }
 static void names(void) {
   stand(), az_lock();
   int n;
@@ -435,7 +473,7 @@ static void shots(NSString *out, NSString *only) {
       for (int i = 0; i < (int)(sizeof tour / sizeof *tour); i++) @autoreleasepool {
           NSString *name = [NSString stringWithFormat:@"%s-%s%s", devices[d].name, tour[i][0], dark ? "-dark" : ""];
           if (only && ![name containsString:only]) continue;
-          device(@(devices[d].name), dark), rest(), act(@(tour[i][1])), go(1), rest(), save([out stringByAppendingFormat:@"/%@.png", name]);
+          device(@(devices[d].name), dark), rest(), act(really ? [[@(tour[i][1]) stringByReplacingOccurrencesOfString:@"harbour" withString:@"nature"] stringByReplacingOccurrencesOfString:@"lantern" withString:@"reason"] : @(tour[i][1])), go(1), rest(), save([out stringByAppendingFormat:@"/%@.png", name]);
           printf("%s\n", name.UTF8String);
         }
 }
@@ -634,6 +672,8 @@ int main(int argc, char **argv) {
           made_count = 256;
         else if ([s isEqual:@"odd"])
           oddly = true;
+        else if ([s isEqual:@"real"])
+          really = true;
         else if ([s isEqual:@"still"])
           az_still = true;
         else if ([s hasPrefix:@"books="])
@@ -651,7 +691,7 @@ int main(int argc, char **argv) {
         go(1), rest(), save(a[2]);
       printf("%s\n", a[2].UTF8String);
     } else if ([what isEqual:@"shots"] && a.count > 1)
-      shots(a[1], a.count > 2 ? a[2] : nil);
+      really = a.count > 2 && [a.lastObject isEqual:@"real"], shots(a[1], a.count > 2 + really ? a[2] : nil);
     else if ([what isEqual:@"bench"])
       benches();
     else if ([what isEqual:@"play"])

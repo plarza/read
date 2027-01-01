@@ -11,7 +11,7 @@ ASC_KEY_ID = "JH8H9T3AN9"
 ASC_ISSUER_ID = "570b1823-77bf-407c-b0a6-8b4c726f5741"
 
 [tasks.project]
-description = "Read.xcodeproj from project.yml, and protocol and ui in .deps/"
+description = "Read.xcodeproj from project.yml, and aza std in .deps/"
 # --use-cache skips it when neither the spec nor the files it lists changed.
 run = ["./deps.sh", "xcodegen generate --use-cache --quiet"]
 
@@ -43,7 +43,7 @@ usage = 'arg "[script]" help="What to do, as in tests/app.txt"'
 run = 'scripts/app.sh ${usage_script:+"$usage_script"}'
 
 [tasks.deps]
-description = "protocol and ui in .deps/, as deps.lock says"
+description = "aza std in .deps/, as deps.lock says"
 run = "./deps.sh"
 
 [tasks.bench]
@@ -52,9 +52,9 @@ depends = ["deps"]
 run = "tests/ui/run.sh bench"
 
 [tasks.pictures]
-description = "Every screen, light and dark, on a phone, an iPad and in a window, into build/pictures"
+description = "Every screen with real books, light and dark, on a phone, an iPad and in a window, into build/pictures"
 depends = ["deps"]
-run = "tests/ui/run.sh shots build/pictures"
+run = ["bench/shelf.sh .build/shelf", "tests/ui/run.sh shots build/pictures real"]
 
 [tasks.docs]
 description = "The README's pictures: the icon, from the app's, and Read in a window and on two phones"
@@ -72,7 +72,7 @@ run = [
 [tasks."install:phone"]
 description = "A Release build of the iPhone app, installed on the iPhone and opened"
 depends = ["project"]
-run = '"${UI:-$HOME/aza/ui}/scripts/phone.sh" Read.xcodeproj Read-iOS'
+run = '"${STD:-$HOME/aza/std}/scripts/phone.sh" Read.xcodeproj Read-iOS'
 
 [tasks.deploy]
 description = "The Mac app in /Applications, and the iPhone's on the iPhone"

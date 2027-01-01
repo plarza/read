@@ -319,7 +319,7 @@ static bool insert_book(const Done *d, AzaTx *tx) {
   bool there = aza_one_int(db, 0, "SELECT 1 FROM books WHERE id = ?1", "s", id) || aza_restore(tx, "books", id);
   if (there) {
     // Back as it was, with its marks. A cover only if it had none.
-    if (d->book.d.cover && aza_one_int(db, 0, "SELECT cover IS NULL FROM books WHERE id = ?1", "s", id)) aza_set(tx, "books", id, "cover", text(d->book.d.cover));
+    if (d->book.d.cover && aza_one_int(db, 0, "SELECT cover IS NULL FROM books WHERE id = ?1", "s", id)) aza_set_field(tx, "books", id, "cover", text(d->book.d.cover));
     return aza_db_good(db);
   }
   if (!aza_db_good(db)) return false;
@@ -343,10 +343,10 @@ bool done_there(const Done *d, const char *device, AzaTx *tx) {
   AzaStr id = aza_str(d->id);
   AzaBuf buf = {0};
   switch (d->kind) {
-    case DO_TITLE: aza_set(tx, "books", id, "title", aza_value_str(d->text)); break;
-    case DO_AUTHOR: aza_set(tx, "books", id, "author", aza_value_str(d->text)); break;
-    case DO_COVER: aza_set(tx, "books", id, "cover", text(d->other)); break;
-    case DO_FINISH: aza_set(tx, "books", id, "finished", aza_value_int(d->on)); break;
+    case DO_TITLE: aza_set_field(tx, "books", id, "title", aza_value_str(d->text)); break;
+    case DO_AUTHOR: aza_set_field(tx, "books", id, "author", aza_value_str(d->text)); break;
+    case DO_COVER: aza_set_field(tx, "books", id, "cover", text(d->other)); break;
+    case DO_FINISH: aza_set_field(tx, "books", id, "finished", aza_value_int(d->on)); break;
     case DO_PLACE: {
       AzaBuf json = {0};
       aza_add_format(&buf, "%s/%s", d->id, device);
@@ -357,7 +357,7 @@ bool done_there(const Done *d, const char *device, AzaTx *tx) {
     }
     case DO_HIGHLIGHT:
     case DO_BOOKMARK: insert_mark(d, tx); break;
-    case DO_TINT: aza_set(tx, "marks", id, "tint", text(TINTS[d->mark.tint])); break;
+    case DO_TINT: aza_set_field(tx, "marks", id, "tint", text(TINTS[d->mark.tint])); break;
     case DO_UNMARK: aza_delete(tx, "marks", id); break;
     case DO_BOOK: insert_book(d, tx); break;
     case DO_REMOVE: aza_delete(tx, "books", id); break;
@@ -366,7 +366,7 @@ bool done_there(const Done *d, const char *device, AzaTx *tx) {
       aza_insert(tx, "shelves", id, fields, 2);
       break;
     }
-    case DO_NAME: aza_set(tx, "shelves", id, "name", aza_value_str(d->text)); break;
+    case DO_NAME: aza_set_field(tx, "shelves", id, "name", aza_value_str(d->text)); break;
     case DO_NO_SHELF:
       aza_delete(tx, "shelves", id);
       aza_clear_under(tx, "shelved", id);

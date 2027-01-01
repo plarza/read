@@ -132,7 +132,7 @@ static bool change(AzaTx *tx, void *context) {
   AzaBuf id = {0}, json = {0};
   aza_add_format(&id, "%s/00000000000000ff", book);
   read_place_json(&(ReadPlace){.anchor = AZA_STR("page:9"), .at = 1800000000000, .knew = 1790000000000, .progress = 1.0 / 3}, &json);
-  aza_set(tx, "books", aza_str(book), "title", aza_value_str(AZA_STR("Changed in C")));
+  aza_set_field(tx, "books", aza_str(book), "title", aza_value_str(AZA_STR("Changed in C")));
   aza_insert(tx, "places", aza_all(&id), &(AzaSet){"place", aza_value_str(aza_all(&json))}, 1);
   aza_delete(tx, "marks", AZA_STR("mark-4-0"));
   aza_free(&id);

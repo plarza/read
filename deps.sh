@@ -1,24 +1,25 @@
 #!/bin/sh
-# Our two shared repositories, protocol and ui, in .deps/ (ignored): at the commits in deps.lock, from the checkouts beside this one or from the forge. A checkout beside
-# this one that is made for Read (../protocol-read, ../ui-read) is ahead of its commit, and is used as it lies. Usage: ./deps.sh [latest]
+# Unpacks aza std, what our apps share, at the commit in deps.lock into .deps/std (ignored): azalab-1 gets only this folder. From the checkout beside this one, or from the forge. Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
-repos=..
+[ ! -L .deps ] || exit 0                                    # laid out already, by Nix
+repos=${AZA_REPOS:-..}
 if [ "${1:-}" = latest ]; then
   while read -r name _; do echo "$name $(git -C "$repos/$name" rev-parse main)"; done < deps.lock > .deps.new; mv .deps.new deps.lock
 fi
-unpack() { # repo, commit
-  to=.deps/$1; mkdir -p .deps
-  if [ -d "$repos/$1-read" ]; then [ -L "$to" ] || rm -rf "$to"; ln -sfn "../$repos/$1-read" "$to"; return; fi
-  [ ! -L "$to" ] || rm "$to"
-  [ "$(cat "$to/.rev" 2>/dev/null || true)" = "$2" ] && return
+unpack() { # repo, commit, folder
+  [ "$(cat "$3/.rev" 2>/dev/null || true)" = "$2" ] && return
   from=$repos/$1
   if ! git -C "$from" cat-file -e "$2" 2>/dev/null; then
     from=.deps/.forge/$1; [ -d "$from" ] || git clone -q --bare "https://git.aza.network/aza/$1" "$from"
     git -C "$from" fetch -q origin "$2"
   fi
-  rm -rf "$to"; mkdir -p "$to"
-  git -C "$from" archive "$2" | tar -xm -C "$to"
-  echo "$2" > "$to/.rev"
+  # Only what is another is written, stamped now: builds go by time, and what stayed as it was needn't be compiled again.
+  new=$3.new; rm -rf "$new"; mkdir -p "$new" "$3"
+  git -C "$from" archive "$2" | tar -xm -C "$new"
+  rsync -rlpc --delete --exclude=/.rev "$new/" "$3/"
+  rm -rf "$new"; echo "$2" > "$3/.rev"
 }
-while read -r name rev; do unpack "$name" "$rev"; done < deps.lock
+while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
+# AzaUI takes a package called `protocol` for its AzaKit: here that is the one in C.
+mkdir -p .deps/kit && ln -sfn ../std/c/swift .deps/kit/protocol

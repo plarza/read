@@ -17,7 +17,7 @@ settings:
     CLANG_ENABLE_MODULES: NO
     # Several files are called the same in different folders: each finds its own beside it, as with make.
     USE_HEADERMAP: NO
-    HEADER_SEARCH_PATHS: ["$(SRCROOT)/hosts", "$(SRCROOT)/ui", "$(SRCROOT)/core", "$(SRCROOT)/.deps/ui/engine/src", "$(SRCROOT)/.deps/ui/engine/hosts", "$(SRCROOT)/.deps/protocol/c"]
+    HEADER_SEARCH_PATHS: ["$(SRCROOT)/hosts", "$(SRCROOT)/ui", "$(SRCROOT)/core", "$(SRCROOT)/.deps/std/engine/src", "$(SRCROOT)/.deps/std/engine/hosts", "$(SRCROOT)/.deps/std/c"]
     # What is said about the code is said where it is written: core/Makefile and tests/ui/Makefile.
     GCC_WARN_INHIBIT_ALL_WARNINGS: YES
     ONLY_ACTIVE_ARCH: YES
@@ -44,17 +44,17 @@ targetTemplates:
       # The core, on libaza.
       - path: core
         includes: ["book/*.c", "page/*.c", "page/*.m", "pdf/*.c", "library/*.c", "library/*.m", "reading/*.c"]
-      - path: .deps/protocol/c
+      - path: .deps/std/c
         includes: ["base/*.c", "base/*.m", "store/*.c", "sync/*.c", "crypto/*.c", "account/*.c", "account/*.m"]
-      - path: .deps/ui/engine/src
+      - path: .deps/std/engine/src
         includes: ["*.c"]
-      - path: .deps/ui/engine/hosts
+      - path: .deps/std/engine/hosts
         includes: ["*.m"]
-      - path: .deps/ui/engine/assets/SF.ttf
+      - path: .deps/std/engine/assets/SF.ttf
         buildPhase: resources
     postCompileScripts:
       - name: Shaders
-        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH" $([ "$CONFIGURATION" != Release ] || echo ready)'
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/.deps/std/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH" $([ "$CONFIGURATION" != Release ] || echo ready)'
         basedOnDependencyAnalysis: false
     # Not here: AVFoundation, AVKit, PhotosUI and CoreMotion, which are loaded once they are asked for (app_late).
     dependencies:

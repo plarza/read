@@ -41,7 +41,7 @@ static void look_again(void) {
   unsigned hex = 0xffffff;
   if (accent.length != 6 || sscanf(accent.at, "%6x", &hex) != 1) hex = 0xffffff;
   on.accent = hex;
-  az_light = !on.dark;
+  az_skin_plain(!on.dark);
   aza_free(&mode);
   aza_free(&accent);
   ReadTypography now = typography();
@@ -62,9 +62,10 @@ static void wish(UiWish w, const char *text, Rect r) {
   if (w != UI_BARS) return real.wish(w, text ? text : "", r);
   bool was = az_light;
   az_copy_text(bars, sizeof bars, text ? text : "");
-  told_light = az_light = reader_in() > .5f && reading() ? !read_colours(reading()).dark : !on.dark;
+  told_light = reader_in() > .5f && reading() ? !read_colours(reading()).dark : !on.dark;
+  az_skin_plain(told_light);
   real.wish(w, bars, r);
-  az_light = was;
+  az_skin_plain(was);
 }
 static void bars_again(void) {
   if (told_light != (reader_in() > .5f && reading() ? !read_colours(reading()).dark : !on.dark)) wish(UI_BARS, bars, (Rect){});

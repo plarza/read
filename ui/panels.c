@@ -109,7 +109,7 @@ void panel_draw(void) {
   if (!seen || in < .003f || !reading()) return;
   bool live = now_ != PANEL_NONE, dark = on.dark, light = az_light;
   on.dark = read_colours(reading()).dark;                     // it lies on the page, and is as light as the paper, as the bar over it is
-  az_light = !on.dark;
+  az_skin_plain(!on.dark);
   Color accent = az_menu_accent;
   az_menu_accent = role(ACCENT);
   if (live) az_cover(true);
@@ -129,7 +129,7 @@ void panel_draw(void) {
   if (!beside()) az_fill((Rect){card.x + card.w / 2 - 18, card.y + 8, 36, 5}, 2.5f, fade(role(INK), .22f * alpha));
   az_card_end(begun, card, round, 1, (Vec2){});
   if (!live) az_unmark(before);                               // on its way out there is nothing on it to be touched
-  on.dark = dark, az_light = light, az_menu_accent = accent;
+  on.dark = dark, az_skin_plain(light), az_menu_accent = accent;
 }
 
 // ---- what is done on it
