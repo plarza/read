@@ -49,7 +49,7 @@ targetTemplates:
       - path: .deps/std/engine/src
         includes: ["*.c"]
       - path: .deps/std/engine/hosts
-        includes: ["*.m"]
+        includes: [metal.m, view.m, pictures.m, words.m, stranger.m, editor.m]   # no photographs or films in it
       - path: .deps/std/engine/assets/SF.ttf
         buildPhase: resources
     postCompileScripts:

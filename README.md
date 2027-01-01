@@ -27,7 +27,7 @@ All of it is C on what macOS and iOS bring, with a little Objective-C where the 
    [Whole paragraphs](core/page/) are broken into lines (Knuth and Plass) before anything is shaped: each word is measured once
    and remembered. Hyphens and commas hang past the edge, and letters give a hundredth before spaces open up. Footnotes open
    in place; Japanese runs down the page with its readings beside it; tables, SVG, sound and film are part of it. No WebKit or TextKit.
-3. **Draw.** [`ui/`](ui/) draws every screen on the engine in aza/ui: one Metal layer, a thread of its own, and nothing runs
+3. **Draw.** [`ui/`](ui/) draws every screen on the engine in aza/std: one Metal layer, a thread of its own, and nothing runs
    while nothing moves. A book is a thing with boards, a spine and pages, as thick as it is long, and opens out of its
    cover into the page.
 4. **Mark.** The place, highlights and bookmarks are EPUB CFIs, so the book's markup is never changed, and every version
